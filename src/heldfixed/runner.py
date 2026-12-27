@@ -271,6 +271,8 @@ def load(path: Path | str) -> list[Episode]:
 def read_manifest(path: Path | str) -> dict[str, Any]:
     """The manifest of a run: ``path`` is its folder or a file in it."""
     path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"no run at {path}")
     path = (path if path.is_dir() else path.parent) / MANIFEST
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):

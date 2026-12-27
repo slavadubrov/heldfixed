@@ -35,6 +35,12 @@ LOWER_IS_BETTER = frozenset(
 )
 
 
+def decimals(name: str) -> int:
+    """The decimals that show a value of the metric."""
+    digits = {"cost": 5, "latency": 2, "calls": 2, "tokens": 0}
+    return digits.get(name.split("_")[0], 3)
+
+
 def _group[K: Hashable](grades: Iterable[Grade], key: Callable[[Grade], K]) -> dict[K, list[Grade]]:
     out: dict[K, list[Grade]] = defaultdict(list)
     for g in grades:

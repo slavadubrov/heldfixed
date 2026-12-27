@@ -23,6 +23,7 @@ from heldfixed.metrics import (
     by_cluster,
     by_task,
     cluster,
+    decimals,
     mean_metric,
     summarize,
     task_values,
@@ -315,7 +316,7 @@ def _release(c: Comparison, pairs: _Pairs, margin: float) -> Verdict:
         return "inconclusive", [
             f"success difference {lo:+.3f} to {hi:+.3f} does not establish a benefit; keep the base"
         ]
-    cheaper = "cheaper per task ({} to {})".format(*(_num("cost", x) for x in cost[1]))
+    cheaper = "cheaper per task ({} to {})".format(*(_num("cost_per_task", x) for x in cost[1]))
     # "No worse" needs a bound on a loss that these tasks may not have shown.
     bound = mean_interval(
         list(d.values()), level=c.level, clusters=pairs.units(d), bounds=(-1.0, 1.0)
@@ -456,9 +457,7 @@ def _pair_test(pairs: _Pairs, metric: str) -> tuple[float, float]:
 
 
 def _num(name: str, v: float) -> str:
-    if name.startswith("cost"):
-        return f"{v:+.5f}"
-    return f"{v:+.2f}" if name.startswith("latency") else f"{v:+.3f}"
+    return f"{v:+.{decimals(name)}f}"
 
 
 def _count(n: int, what: str) -> str:

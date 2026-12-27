@@ -67,6 +67,10 @@ class UseCase:
     def split(self, name: str) -> list[Task]:
         return [t for t in self.tasks if t.split == name]
 
+    def independent(self, split: str) -> int:
+        """The independent tasks of a split: tasks that share a cluster count once."""
+        return len({t.cluster or ("task", t.id) for t in self.split(split)})
+
     def grade(self, episodes: Iterable[Episode]) -> list[Grade]:
         """Grade episodes against this use case. An unknown task id is an error, not a
         skip: an episode that cannot be graded must not disappear from the totals."""

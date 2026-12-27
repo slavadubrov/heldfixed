@@ -34,6 +34,7 @@ from heldfixed.metrics import (
     pass_hat_k,
     summarize,
 )
+from heldfixed.report import comparison, digest, ranking, table, tag_table
 from heldfixed.runner import (
     comparable,
     fingerprint,
@@ -65,8 +66,10 @@ __all__ = [
     "by_tag",
     "comparable",
     "compare",
+    "comparison",
     "corrected_mean",
     "did",
+    "digest",
     "ended",
     "failures",
     "fingerprint",
@@ -85,6 +88,7 @@ __all__ = [
     "pass_at_k",
     "pass_hat_k",
     "rank",
+    "ranking",
     "run",
     "save",
     "save_run",
@@ -92,4 +96,6 @@ __all__ = [
     "says",
     "state",
     "summarize",
+    "table",
+    "tag_table",
 ]

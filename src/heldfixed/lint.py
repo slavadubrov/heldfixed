@@ -96,7 +96,7 @@ def _tasks(tasks: Sequence[Task]) -> Iterator[Finding]:
 
 def _splits(usecase: UseCase) -> Iterator[Finding]:
     for split in dict.fromkeys(t.split for t in usecase.tasks):
-        n = len({t.cluster or ("task", t.id) for t in usecase.split(split)})
+        n = usecase.independent(split)
         if n < MIN_UNITS:
             yield Finding(
                 "few-tasks",
