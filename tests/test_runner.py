@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from asyncio import CancelledError
 
 import pytest
 from helpers import task
@@ -195,18 +196,32 @@ def test_a_function_that_raises_loses_only_the_task_that_raised():
 
 
 @pytest.mark.parametrize("yields", [True, False])
-def test_a_harness_that_calls_sys_exit_loses_one_task_and_not_the_evaluation(yields):
+@pytest.mark.parametrize("stop", [SystemExit("no reply"), CancelledError("no reply")])
+def test_a_harness_that_ends_itself_loses_one_task_and_not_the_evaluation(stop, yields):
+    # sys.exit(), or a cancelled task of asyncio: neither is an Exception.
     def reply(t):
         if t.id == "t1":
-            sys.exit("no reply")
+            raise stop
         return Episode(t.id, state_ok=True)
 
     def adapter(tasks, trial):
         return map(reply, tasks) if yields else [reply(t) for t in tasks]
 
-    with pytest.warns(UserWarning, match="SystemExit"):
+    with pytest.warns(UserWarning, match="no reply"):
         eps = run(cases(3), {"h": adapter}, trials=1, frozen=FROZEN)
-    assert [e.error for e in eps] == [None, RAISED + "SystemExit('no reply')", None]
+    assert [e.error for e in eps] == [None, f"{RAISED}{stop!r}", None]
+
+
+@pytest.mark.parametrize("yields", [True, False])
+def test_ctrl_c_stops_the_evaluation(yields):
+    def reply(t):
+        raise KeyboardInterrupt
+
+    def adapter(tasks, trial):
+        return map(reply, tasks) if yields else [reply(t) for t in tasks]
+
+    with pytest.raises(KeyboardInterrupt):
+        run(cases(3), {"h": adapter}, trials=1, frozen=FROZEN)
 
 
 def test_an_impossible_or_unsaveable_episode_stops_the_run_at_once(tmp_path):

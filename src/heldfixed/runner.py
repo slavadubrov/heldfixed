@@ -164,14 +164,13 @@ def _observe(
     """One clean episode per task. A task without one is recorded as an infrastructure
     error, not dropped. When a generator raises, that is its first unfinished task, and the
     others run one at a time: a task that always raises must not stop the ones behind it. A
-    function that raises has returned nothing, so there every task runs alone. sys.exit() in a
-    harness ends that harness, not the evaluation."""
+    function that raises has returned nothing, so there every task runs alone."""
     waiting, error, unclear = {t.id: t for t in tasks}, "", False
     results: Any
     try:
         results = adapter(deepcopy(tasks), trial)
-    except (Exception, SystemExit) as exc:
-        results, unclear = [exc], len(tasks) > 1
+    except BaseException as exc:
+        results, unclear = [_raised(exc)], len(tasks) > 1
     if not isinstance(results, Iterable):
         raise TypeError(f"harness {name!r} returned {results!r}, not its episodes")
     for e in _and_error(results):
@@ -206,8 +205,16 @@ def _and_error(results: Iterable[Any]) -> Iterator[Any]:
     """The results, and last the exception that stopped them."""
     try:
         yield from results
-    except (Exception, SystemExit) as exc:
-        yield exc
+    except BaseException as exc:
+        yield _raised(exc)
+
+
+def _raised(exc: BaseException) -> BaseException:
+    """What a harness raised, as the result of its run. sys.exit() and a cancelled task of
+    asyncio are no Exception, and they end the harness too. Only Ctrl-C ends the evaluation."""
+    if isinstance(exc, KeyboardInterrupt | GeneratorExit):
+        raise exc
+    return exc
 
 
 def _clean(e: Episode, name: str, trial: int) -> Episode:
