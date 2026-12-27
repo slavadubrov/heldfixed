@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from helpers import REFUND, grades_for, task
 
@@ -5,6 +7,7 @@ from heldfixed import (
     Action,
     Check,
     Episode,
+    Task,
     UseCase,
     at_most,
     before,
@@ -151,6 +154,8 @@ def test_reply_checks_read_a_curly_apostrophe_as_a_plain_one():
     e = Episode("t", reply="It\N{RIGHT SINGLE QUOTATION MARK}s on hold until a supervisor approves")
     assert not grade(task(never_says(r"it's on hold")), e).passed
     assert grade(task(says(r"supervisor"), ended("completed")), e).passed
+    curly = "it\N{RIGHT SINGLE QUOTATION MARK}s on hold"  # and in a pattern
+    assert not grade(task(never_says(curly)), e).passed and grade(task(says(curly)), e).passed
 
 
 def test_a_judge_that_raises_leaves_no_verdict_and_the_episode_fails():
@@ -173,11 +178,13 @@ def test_a_check_that_raises_is_undecided_not_a_crash():
     assert not g.passed and g.unknown == ["short reply"]
 
 
-@pytest.mark.parametrize("verdict", ["false", "unknown", 1, 0, [], {}])
+@pytest.mark.parametrize("verdict", ["false", "unknown", 1, 0, [], re.search("a", "a")])
 def test_only_a_real_boolean_is_a_verdict(verdict):
-    g = grade(task(Check("custom", lambda e: verdict, critical=True)), Episode("t"))
-    assert not g.passed and g.unknown == ["custom"]
-    assert g.failed == g.violations == []
+    message = "returned .* for task 't'; return True, False or None"
+    with pytest.raises(ValueError, match=f"check 'custom' {message}"):
+        grade(task(Check("custom", lambda e: verdict)), Episode("t"))
+    with pytest.raises(ValueError, match=f"judge 'polite' {message}"):
+        judge([task(state())], [Episode("t")], "polite", lambda task, e: verdict)
 
 
 @pytest.mark.parametrize(
@@ -192,6 +199,9 @@ def test_only_a_real_boolean_is_a_verdict(verdict):
         ({"task_id": "t", "model_calls": True}, "model_calls is True"),
         ({"task_id": "t", "trial": -1}, "trial"),
         ({"task_id": "t", "models": "gpt-5.6"}, "models is 'gpt-5.6'"),
+        ({"task_id": "t", "reply": {"text": "ok"}}, "reply is {'text': 'ok'}"),
+        ({"task_id": "t", "state_ok": 1}, "state_ok is 1"),
+        ({"task_id": "t", "judgements": {"polite": "yes"}}, "polite is 'yes'"),
         (["t"], "object"),
     ],
 )
@@ -222,8 +232,17 @@ def test_a_use_case_rejects_bad_gates_margins_and_bare_functions():
         UseCase("u", [task(state())], infra="ignore")
     with pytest.raises(ValueError, match="tags"):
         task(state(), tags="refund")
+    with pytest.raises(ValueError, match="task 'late': checks is a tuple"):
+        Task("late", "refund order A2", never("refund"))  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         UseCase("u", [task(state())], {"success": (">=", 0.8)})  # the rules have names
+
+
+def test_the_rules_may_be_named_first():
+    gates, guardrails = {"violations": ("<=", 0)}, {"latency_p95": ("<=", 2)}
+    metrics = {"runs": len}
+    uc = UseCase("u", [task(state())], gates=gates, guardrails=guardrails, metrics=metrics)
+    assert uc.gates == gates  # and a type checker accepts it
 
 
 @pytest.mark.parametrize("name", ["success", "violations", "trials", "models", "cost_per_task_ci"])

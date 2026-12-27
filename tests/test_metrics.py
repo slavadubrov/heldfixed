@@ -1,9 +1,12 @@
+from fractions import Fraction
 from math import isclose
+from statistics import fmean
 
 import pytest
 from helpers import grades_for, task
 
 from heldfixed import Episode, UseCase, by_harness, state, summarize
+from heldfixed.decisions import gate_failures
 from heldfixed.metrics import by_tag, failures, pareto, pass_at_k, pass_hat_k
 
 
@@ -118,10 +121,20 @@ def test_custom_metrics_cannot_replace_required_metrics(name):
         summarize(gs, {name: lambda grades: 0.0})
 
 
-def test_a_metric_that_divides_by_zero_is_unknown():
+@pytest.mark.parametrize("average", [lambda xs: sum(xs) / len(xs), fmean])
+def test_a_metric_of_nothing_is_unknown(average):
     _, gs = grades_for({"a": [True], "b": [True]})
-    s = summarize(gs, {"per_refund": lambda grades: 1 / sum(not g.passed for g in grades)})
-    assert s["per_refund"] is None and s["per_refund_ci"] is None
+    s = summarize(gs, {"m": lambda grades: average([1 for g in grades if not g.passed])})
+    assert s["m"] is None and s["m_ci"] is None
+
+
+@pytest.mark.parametrize("number, value", [(Fraction(1, 2), 0.5), (True, 1.0), (3, 3.0)])
+def test_a_metric_may_return_any_number(number, value):
+    # NumPy's numbers are no Python floats either.
+    uc, gs = grades_for({"a": [True], "b": [True]}, metrics={"m": lambda grades: number})
+    s = summarize(gs, uc.metrics)
+    assert type(s["m"]) is float and s["m"] == value
+    assert gate_failures(s, {"m": ("<=", 3)}) == []
 
 
 def test_a_metric_that_fails_on_some_resamples_has_no_interval():

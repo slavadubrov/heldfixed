@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from html import escape
@@ -39,8 +40,8 @@ def _svg(width: float, height: float, left: float, title: str, parts: Iterable[s
 
 
 def _esc(text: str) -> str:
-    """Escaped for XML, without the control characters XML 1.0 forbids."""
-    return escape("".join(ch for ch in text if ch >= " " or ch in "\t\n"))
+    """Escaped for XML, without the characters XML 1.0 forbids."""
+    return escape(re.sub("[^\t\n\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "", text))
 
 
 # -- the frontier ---------------------------------------------------------------------------
@@ -84,8 +85,9 @@ def frontier_svg(
         " beats it on both.</tspan>"
     )
     notes = [note.format(44, bars)]
-    if absent := ", ".join(_esc(name) for name in summaries if name not in known):
-        notes.append(note.format(62, f"Left out, a metric is missing or incomplete: {absent}"))
+    if absent := ", ".join(name for name in summaries if name not in known):
+        text = f"Left out, a metric is missing or incomplete: {absent}"
+        notes.append(note.format(62, _esc(_cut(text, int((WIDTH - LEFT) / CHAR)))))
     points = " ".join(f"{a:.1f},{b:.1f}" for a, b in line)
     parts = [
         *notes,

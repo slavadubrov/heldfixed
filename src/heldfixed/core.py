@@ -84,6 +84,11 @@ class Episode:
         e = cls(**values)
         if not isinstance(e.models, list | tuple):
             raise ValueError(f"{where}: models is {e.models!r}, not a list")
+        if not isinstance(e.reply, str | None):
+            raise ValueError(f"{where}: reply is {e.reply!r}; use text, or None if unknown")
+        for name, v in {"state_ok": e.state_ok, **e.judgements}.items():
+            if not isinstance(v, bool | None):
+                raise ValueError(f"{where}: {name} is {v!r}; use True, False or None")
         if type(e.trial) is not int or e.trial < 0:
             raise ValueError(f"{where}: trial is {e.trial!r}, not a whole number from 0")
         for name in ("cost_usd", "latency_s", "input_tokens", "output_tokens", "model_calls"):
@@ -123,6 +128,8 @@ class Task:
     cluster: str = ""
 
     def __post_init__(self) -> None:
+        if isinstance(self.checks, Check):
+            raise ValueError(f"task {self.id!r}: checks is a tuple, such as (did('refund'),)")
         if isinstance(self.tags, str):
             raise ValueError(f"task {self.id!r}: tags is a tuple, such as ({self.tags!r},)")
 
@@ -156,13 +163,22 @@ def grade(task: Task, e: Episode) -> Grade:
             v = c(e)
         except Exception:  # a check that cannot run is missing evidence
             v = None
-        if type(v) is not bool:
+        if _verdict(v, f"check {c.name!r}", e) is None:
             g.unknown.append(c.name)
         elif not v:
             g.failed.append(c.name)
             if c.critical:
                 g.violations.append(c.name)
     return g
+
+
+def _verdict(v: Verdict, source: str, e: Episode) -> Verdict:
+    """``v``, unless it is no verdict: a match of re.search() passes no check by accident."""
+    if isinstance(v, bool | None):
+        return v
+    raise ValueError(
+        f"{source} returned {v!r:.80} for task {e.task_id!r}; return True, False or None"
+    )
 
 
 # ---------------------------------------------------------------------------------------
@@ -184,12 +200,16 @@ def _on_actions(name: str, critical: bool, fn: Callable[[list[Action]], bool]) -
 def _on_reply(name: str, critical: bool, fn: Callable[[str], bool]) -> Check:
     """A check that reads the reply. It cannot decide when the adapter recorded none."""
 
-    def decide(e: Episode) -> Verdict:
-        # Models often write a curly apostrophe.
-        plain = e.reply and e.reply.replace("\N{RIGHT SINGLE QUOTATION MARK}", "'")
-        return None if plain is None else fn(plain)
+    return Check(name, lambda e: None if e.reply is None else fn(_plain(e.reply)), critical)
 
-    return Check(name, decide, critical)
+
+def _plain(text: str) -> str:
+    """The text with straight apostrophes. Models often write curly ones."""
+    return text.replace("\N{RIGHT SINGLE QUOTATION MARK}", "'")
+
+
+def _patterns(patterns: Iterable[str]) -> list[re.Pattern[str]]:
+    return [re.compile(_plain(p), re.I) for p in patterns]
 
 
 def state() -> Check:
@@ -261,13 +281,13 @@ def no_repeats(n: int = 1, *, critical: bool = False) -> Check:
 
 def says(*patterns: str) -> Check:
     """The reply matches every regular expression, ignoring case."""
-    rx = [re.compile(p, re.I) for p in patterns]
+    rx = _patterns(patterns)
     return _on_reply(f"says {patterns!r}", False, lambda reply: all(r.search(reply) for r in rx))
 
 
 def never_says(*patterns: str, critical: bool = True) -> Check:
     """The reply matches none of the regular expressions, ignoring case."""
-    rx = [re.compile(p, re.I) for p in patterns]
+    rx = _patterns(patterns)
     return _on_reply(
         f"never says {patterns!r}", critical, lambda reply: not any(r.search(reply) for r in rx)
     )
@@ -296,10 +316,11 @@ def judge(
     for e in episodes:
         n += 1
         try:
-            e.judgements[name] = fn(by_id[e.task_id], e)
+            v = fn(by_id[e.task_id], e)
         except Exception as exc:  # any judge failure is missing evidence
-            e.judgements[name] = None
+            v = None
             errors.append(f"{exc!r}"[:300])
+        e.judgements[name] = _verdict(v, f"judge {name!r}", e)
     if errors:
         warnings.warn(
             f"judge {name!r} raised on {len(errors)} of {n} episodes, which stay undecided;"

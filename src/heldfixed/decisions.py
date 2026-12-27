@@ -8,8 +8,8 @@ from __future__ import annotations
 import operator
 import statistics
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from math import isclose
 from typing import Any
@@ -17,6 +17,7 @@ from typing import Any
 from heldfixed.core import Grade
 from heldfixed.metrics import (
     COSTS,
+    COUNTS,
     LOWER_IS_BETTER,
     MEANS,
     PER_RUN,
@@ -149,6 +150,8 @@ def compare(
     if names[0] == names[1]:  # two versions of one harness
         names = (f"{names[0]} (base)", f"{names[1]} (candidate)")
     pairs = _Pairs(base, candidate)
+    gated = [m for m in usecase.gates if m not in COUNTS]
+    compared = ["success", *COMPARED, *usecase.metrics, *usecase.guardrails, *gated]
     summaries = {
         name: summarize(gs, usecase.metrics, k=pairs.k, seed=seed)
         for name, gs in zip(names, (base, candidate), strict=True)
@@ -160,7 +163,7 @@ def compare(
         tasks=len(pairs.tasks),
         deltas={
             name: pairs.delta(name, usecase.metrics, level, seed)
-            for name in dict.fromkeys(["success", *COMPARED, *usecase.metrics, *usecase.guardrails])
+            for name in dict.fromkeys(compared)
         },
         better=[t for t, x in d.items() if x > ZERO],
         worse=[t for t, x in d.items() if x < -ZERO],
@@ -169,7 +172,26 @@ def compare(
         left_out=sorted(by_task(base).keys() - set(pairs.tasks)),
     )
     c.decision, c.reasons = _decide(usecase, c, pairs, step, objective)
+    broken = [sum(g.episode.infra_error and not g.dropped for g in gs) for gs in (base, candidate)]
+    if any(broken) and c.decision != "inconclusive":
+        # A run that the provider broke says nothing about a harness.
+        whole = {"step": step, "objective": objective, "level": level, "seed": seed}
+        try:
+            other = compare(usecase, _whole_runs(base), _whole_runs(candidate), **whole).decision
+        except ValueError:  # no task has a whole run of both harnesses
+            other = "inconclusive"
+        if other != c.decision:
+            c.reasons = [
+                f"{c.decision} only because broken runs count as failed ({broken[0]} of"
+                f" {names[0]}, {broken[1]} of {names[1]}); run them again with resume=True"
+            ]
+            c.decision = "inconclusive"
     return c
+
+
+def _whole_runs(grades: Sequence[Grade]) -> list[Grade]:
+    """The grades with every infrastructure error left out of the rates."""
+    return [replace(g, dropped=g.dropped or g.episode.infra_error) for g in grades]
 
 
 def check_sides(*sides: Sequence[Grade]) -> None:
@@ -207,6 +229,13 @@ class _Pairs:
             return {}
         b, c = (task_values(gs, name, self.k) for gs in self.sides)
         return {t: c[t] - b[t] for t in self.tasks if t in b and t in c}
+
+    def runs(self, good: Callable[[Grade], bool]) -> tuple[list[list[bool]], list[list[bool]]]:
+        """Whether each run is good, task by task, for the base and for the candidate."""
+        base, candidate = (
+            [[good(g) for g in gs] for gs in side.values()] for side in (self.base, self.candidate)
+        )
+        return base, candidate
 
     def units(self, tasks: Mapping[str, float]) -> list[str]:
         return [self.unit[t] for t in tasks]
@@ -252,14 +281,15 @@ def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objectiv
     missed, base_missed = _missed(sc, usecase.gates), _missed(sb, usecase.gates)
     if new := [why for m, why in missed.items() if not (step and m in base_missed)]:
         return "reject", new
-    if sc["violations"] * sb["episodes"] > sb["violations"] * sc["episodes"]:
+    ran_b, ran_c = (s["episodes"] - s["dropped"] for s in (sb, sc))
+    if sc["violations"] * ran_b > sb["violations"] * ran_c:
         return "reject", [
-            f"more critical violations: {sc['violations']} of {sc['episodes']} runs, against"
-            f" {sb['violations']} of {sb['episodes']}"
+            f"more critical violations: {sc['violations']} of {ran_c} runs, against"
+            f" {sb['violations']} of {ran_b}"
         ]
     # An unknown metric does not show that the base is below the bar.
-    below = "; ".join(why for m, why in base_missed.items() if measured(sb, m) is not None)
-    note = [f"the base misses the bar: {below}"] if below and not step else []
+    below = {m: why for m, why in base_missed.items() if measured(sb, m) is not None and not step}
+    note = [f"the base misses the bar: {'; '.join(below.values())}"] if below else []
     if (n := len(set(pairs.unit.values()))) < MIN_UNITS:
         what = _count(n, "task") if n == c.tasks else _count(n, "cluster") + " of tasks"
         return "inconclusive", [
@@ -274,8 +304,9 @@ def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objectiv
         worse.insert(0, f"success is lower: {lo:+.3f} to {hi:+.3f}")
     if worse:
         return "reject", worse + note
-    if note:
-        return "adopt", note + unsure
+    if any(_improves(pairs, c, m, usecase.gates[m][0]) for m in below):
+        loss = [f"success may be lower: {lo:+.3f} to {hi:+.3f}"] if lo < -usecase.margin else []
+        return "adopt", note + loss + unsure
     if runs_decide:
         decision, reasons = _success_step(c, pairs)
     elif step:
@@ -289,7 +320,18 @@ def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objectiv
         reasons += unsure
     elif decision == "adopt" and missed:
         reasons.append("still below the bar: " + "; ".join(missed.values()))
-    return decision, reasons
+    return decision, reasons + [f"{why}; the difference may be chance" for why in note]
+
+
+def _improves(pairs: _Pairs, c: Comparison, metric: str, op: str) -> bool:
+    """Whether the candidate is better on the metric of a gate by more than chance. A gate
+    is a bar for these tasks, so for passes and violations the runs decide, as in a step."""
+    if metric in ("success", "pass^k"):
+        return _significant(permutation_test(*pairs.runs(lambda g: g.passed)), c.level)
+    if metric == "violations":
+        return _significant(permutation_test(*pairs.runs(lambda g: not g.violations)), c.level)
+    delta = c.deltas.get(metric)  # there is none for the other counts, such as infra_errors
+    return delta is not None and (delta[1][0] > 0 if op == ">=" else delta[1][1] < 0)
 
 
 def _guardrails(
@@ -338,9 +380,12 @@ def _release(c: Comparison, pairs: _Pairs, margin: float) -> Verdict:
     loss = -bound[0] if bound else 1.0
     if loss > margin:
         only = (
-            f"{cheaper}, but {c.tasks} tasks cannot rule out a success loss of {loss:.3f};"
-            f" the margin is {margin:g}; keep the base"
+            f"{c.tasks} tasks cannot rule out a success loss of {loss:.3f}; the margin is"
+            f" {margin:g}"
+            if margin
+            else "with a margin of 0 a lower cost alone is not enough"
         )
+        only = f"{cheaper}, but {only}; keep the base"
         return "inconclusive", [why, only] if lo > 0 else [only]
     return "adopt", [
         f"{cheaper} and no worse: a success loss above {loss:.3f} is ruled out, and the"
@@ -351,9 +396,7 @@ def _release(c: Comparison, pairs: _Pairs, margin: float) -> Verdict:
 def _success_step(c: Comparison, pairs: _Pairs) -> Verdict:
     """Adopt a step that raises success by more than repeated runs differ and breaks no
     task. The question is about these tasks, so the runs decide, not the interval."""
-    runs = [
-        [[g.passed for g in gs] for gs in side.values()] for side in (pairs.base, pairs.candidate)
-    ]
+    runs = pairs.runs(lambda g: g.passed)
     broken = sum(  # on one task, that the base passes more often than the candidate
         _significant(permutation_test([r], [b]), c.level) for b, r in zip(*runs, strict=True)
     )

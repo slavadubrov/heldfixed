@@ -34,7 +34,8 @@ short = Check("short reply", lambda e: e.reply is not None and len(e.reply) < 20
 ```
 
 A check returns `True`, `False`, or `None` when the evidence is missing. A run passes only
-when every check returns `True`. A check that raises counts as `None`.
+when every check returns `True`. A check that raises counts as `None`. Any other value is an
+error, so write `bool(re.search(...))`.
 
 Three optional fields of a task matter later:
 
@@ -63,8 +64,9 @@ USECASE = UseCase(
 ```
 
 - `gates` are limits on one harness. A candidate that misses one is rejected.
-- `margin` is the success that you would give up for a lower cost. With few tasks a small
-  margin cannot be shown: 20 tasks support 0.14 or more, 40 tasks 0.07, 100 tasks 0.03.
+- `margin` is the success that you would give up for a lower cost. It is 0 by default, and then
+  a lower cost alone is never enough to adopt. With few tasks a small margin cannot be shown:
+  20 tasks support 0.14 or more, 40 tasks 0.07, 100 tasks 0.03.
 - `guardrails` are limits on candidate minus base: at most 2 seconds slower.
 - `metrics` adds your own. A metric takes the grades of one harness and returns a number.
   Compute a share or a mean over runs, because the interval resamples whole tasks.
@@ -81,8 +83,9 @@ for finding in lint(USECASE):
 `lint` grades a harness that does nothing and says nothing. A task that it passes measures
 nothing. `lint` also finds copies of an input in two splits, and a margin that the tasks
 cannot support. Give it the episodes too, and it finds tasks that every harness always
-passes, repeats that are copies of each other, a first trial that costs more than the later
-ones, and a model that should not have been used.
+passes, repeats that are copies of each other, and a first trial that costs more than the
+later ones. `lint(USECASE, episodes, {"model": "provider/model-id"})` also finds runs that
+used another model.
 
 ## Connect the harnesses
 
@@ -114,7 +117,11 @@ def agent(tasks, trial):
 - `None` means unknown. An unknown cost stays unknown in the summary; it does not become 0.
   `actions=[]` means that the harness did nothing, and `reply=""` that it sent nothing.
 - Set `infra_error=True` when the provider or your runner failed. An exception in the
-  adapter does the same for the tasks that it did not finish.
+  adapter does the same for the task that raised it, and the adapter is called again for each
+  task that is left, one at a time. That is slow after you ran them in parallel, so there
+  catch the exceptions of each task yourself.
+- When the harness itself failed, catch the exception and return an `Episode` with what the
+  harness did and `error=str(exc)`. That is a failed run, and it is not repeated.
 
 ## Choose how many tasks and runs
 
@@ -164,7 +171,8 @@ every position equally often.
 
 If a run stops, call `run` again with `resume=True`. It keeps the finished episodes and runs
 the missing ones and those with an infrastructure error. It never repeats a run that failed
-its checks. You can also ask for more trials this way.
+its checks. You can also ask for more trials this way. Do not resume a run that another
+process still writes.
 
 A custom check or a judge can change without a change of its name. Then change
 `UseCase.version`, or old and new runs look comparable.
@@ -246,7 +254,7 @@ save(episodes, "runs/today")  # keeps the verdicts with the run
 ```
 
 A judge that raises stores `None`, so an outage cannot pass a run, and a warning shows the
-first error.
+first error. `save` refuses to replace a run with a part of it.
 
 Measure the judge before you trust it. Label a random sample of runs without looking at its
 verdicts:
@@ -278,10 +286,18 @@ of several rewards or scorers, and `--passing` sets the lowest score that passes
 
 - The model, its provider and its settings are what was held fixed. Runs that differ in them
   cannot be imported together or compared.
-- Two versions or two settings of one agent are two harnesses. Import each one alone, and name
-  it with `--harness`.
+- Two versions or two settings of one agent are two harnesses. Arguments, environment
+  variables, instructions and limits are such settings. Import each harness alone, and name it
+  with `--harness`.
+- A tool does not record everything. Its results do not show, for example, that a prompt file
+  was edited. Give such versions their own names yourself. Inspect records the git commit, and
+  you get a warning when the runs of one harness have different ones.
 - When you retry an Inspect evaluation, the samples of the retry replace the ones that failed.
   When you run it again, they are more trials.
+- Both tools can score a finished run again and keep the first result beside the new one.
+  Import one of the two, not both.
+- Inspect compresses its logs with zstd, which Python reads from version 3.14. Earlier versions
+  need the package `zipfile-zstd`, which Inspect installs.
 
 To check more than the score, grade the episodes with your own use case. `from_inspect` keeps
 the tool calls as actions:

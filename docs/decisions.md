@@ -11,22 +11,32 @@ decides.
 | 2 | A larger share of the candidate's runs has a violation. | reject |
 | 3 | There are fewer than 6 independent tasks. | inconclusive |
 | 4 | The whole interval of the success difference lies below minus the margin, or the whole interval of a guardrail lies past its limit. | reject |
-| 5 | The base misses a gate. | adopt |
+| 5 | The base misses a gate, and the candidate is better on that metric by more than chance †. | adopt |
 | 6 | The whole interval of the success difference lies above 0, and a sign-flip test gives p ≤ 0.05. | adopt * |
 | 7 | The whole interval of the cost difference lies below 0, and the tasks rule out a success loss above the margin. | adopt * |
 | 8 | None of the above. | inconclusive |
 
 \* Inconclusive when the interval of a guardrail crosses its limit or cannot be computed. Rule 5
-adopts in that case too, and names the guardrail in its reasons.
+adopts in that case too. Its reasons name the guardrail, and a success that may be lower.
 
-- Rules 1, 2 and 5 read measured values, not intervals. A gate is your own requirement, so
-  leave room for noise when you set it.
+† For `success`, `pass^k` and `violations`, a one-sided permutation test of the runs gives
+p ≤ 0.05, as in a step below. For another metric, its whole interval lies on the better side of
+zero. The counts `infra_errors`, `unknown_verdicts` and `unknown_cost` describe the evaluation and
+not the harness, so rule 5 ignores them.
+
+- Rules 1 and 2 read measured values, not intervals. A gate is your own requirement, so leave
+  room for noise when you set it.
 - A candidate misses a gate on a metric that was not measured. It misses a cost gate while the
   cost of any of its runs is unknown. For the base an unknown metric shows nothing, so rule 5
   needs a measured value.
+- Rule 7 needs a `margin` above 0. With the default of 0 a lower cost alone is never enough.
+- A run that the provider or the runner broke counts as failed, or is left out with
+  `infra="drop"`. When a harness is adopted or rejected only because broken runs count as failed,
+  the result is inconclusive. Run them again with `resume=True`.
 - Inconclusive means: keep the base. The reasons say what was missing.
 
-`level` replaces 95% and 0.05 everywhere: `level=0.99` uses 99% intervals and p ≤ 0.01.
+`level` replaces 95% and 0.05 in every rule: `level=0.99` uses 99% intervals and p ≤ 0.01. The
+intervals of one harness, as `summarize` gives them, stay at 95%.
 
 ## One step of an improvement loop
 
@@ -41,10 +51,11 @@ of these tasks then decide:
 - Adopt if the candidate passes more runs, and a one-sided permutation test gives p ≤ 0.05. It
   counts how often swapping the two harnesses at random within each task gives as many passes.
 
-With `objective="cost_per_task"`, or another metric where less is better, a step is adopted
-when the whole interval of that metric lies below 0 and success holds. Success holds when its
-interval does not reach below minus the margin, or when no task is worse. In this mode a
-success interval that lies below minus the margin rejects the step, as in rule 4.
+With `objective="cost_per_task"`, a step is adopted when the whole interval of the cost lies
+below 0 and success holds. `latency_p50`, `latency_p95`, `calls_per_task` and `tokens_per_task`
+work the same way. Success holds when its interval does not reach below minus the margin, or when
+no task is worse. In this mode a success interval that lies below minus the margin rejects the
+step, as in rule 4.
 
 A step says nothing about new tasks. Decide the release with the normal rule.
 
@@ -91,7 +102,8 @@ Student's t and adds two imaginary labels on which the judge is wrong.
 ### Two equal harnesses: how often a release adopts the candidate
 
 By chance a 95% interval lies above 0 in 2.5% of comparisons. The sign-flip test lowers that
-when few tasks change.
+when few tasks change. These harnesses cost the same. When the costs vary and the margin is above
+0, one of two equal harnesses can look cheaper by chance, and rule 7 adds up to 2.5%.
 
 | Tasks | 1 run | 3 runs | 5 runs | 10 runs |
 |---|---|---|---|---|
@@ -99,6 +111,23 @@ when few tasks change.
 | 16 | 0.0% | 0.1% | 0.2% | 1.1% |
 | 32 | 0.1% | 0.6% | 1.1% | 1.1% |
 | 100 | 0.9% | 1.3% | 1.5% | 2.1% |
+
+### Two equal harnesses near a gate: how often a release adopts the candidate
+
+Each task has 3 runs. The third column is how often the base misses the gate and the candidate
+clears it, by chance. Rule 5 therefore asks for a test of the runs. A gate on another metric, such as
+a cost, adds at most about 2.5% to the table above.
+
+| Gate | Tasks | Only the base misses the gate | Adopted |
+|---|---|---|---|
+| no violations; 0.5% of all runs have one | 8 | 10% | 0.0% |
+| no violations; 0.5% of all runs have one | 16 | 18% | 0.2% |
+| no violations; 0.5% of all runs have one | 32 | 22% | 0.9% |
+| no violations; 0.5% of all runs have one | 100 | 18% | 1.1% |
+| success of at least the true rate | 8 | 6% | 0.2% |
+| success of at least the true rate | 16 | 7% | 1.1% |
+| success of at least the true rate | 32 | 7% | 1.3% |
+| success of at least the true rate | 100 | 8% | 2.3% |
 
 ### A real gain: how often it is adopted, with the tasks that plan asks for
 

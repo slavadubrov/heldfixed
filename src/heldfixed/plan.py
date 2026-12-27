@@ -124,6 +124,10 @@ def _exactly(k: int, n: int, p: float) -> float:
 
 
 def _at_least(k: int, n: int, p: float) -> float:
+    """The chance of ``k`` or more. A long sum is slow, and the normal curve gives the chances
+    that a plan asks for within 0.002 of it."""
+    if n > 300 and p < 1:
+        return 1 - statistics.NormalDist(n * p, sqrt(n * p * (1 - p))).cdf(k - 0.5)
     return sum(_exactly(i, n, p) for i in range(k, n + 1))
 
 

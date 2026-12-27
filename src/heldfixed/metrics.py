@@ -194,9 +194,9 @@ def value(metric: Metric, grades: list[Grade]) -> float | None:
     """A metric of pooled runs; None when it cannot be computed, as a share of nothing."""
     try:
         v = metric(grades)
-    except ArithmeticError:
+    except (ArithmeticError, ValueError):
         return None
-    return v if v is not None and isfinite(v) else None
+    return float(v) if v is not None and isfinite(v) else None  # it may be a NumPy number
 
 
 def summarize(

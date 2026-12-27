@@ -38,6 +38,11 @@ def cases(n=1, **more):
     return UseCase("u", [task(state(), id=f"t{i}") for i in range(n)], **more)
 
 
+def overwrite(path, episodes):
+    """What save() refuses: put other episodes in the place of a run's."""
+    path.write_text("".join(json.dumps(e.to_dict()) + "\n" for e in episodes))
+
+
 def lines(folder):
     return (folder / "episodes.jsonl").read_text().splitlines()
 
@@ -125,6 +130,8 @@ def test_run_rejects_duplicate_or_unrequested_episodes(ids):
 
 
 def test_run_rejects_anything_that_is_not_an_episode():
+    with pytest.raises(TypeError, match="'h' returned None"):  # it forgot to return them
+        run(cases(), {"h": lambda tasks, trial: None}, trials=1, frozen=FROZEN)
     with pytest.raises(TypeError, match="'h' returned 'done', not an Episode"):
         run(cases(), {"h": lambda ts, trial: ["done"]}, trials=1, frozen=FROZEN)
 
@@ -154,6 +161,37 @@ def test_an_adapter_that_yields_keeps_what_it_finished_before_an_error(tmp_path)
     with pytest.warns(UserWarning, match="ConnectionError"):
         eps = run(cases(3), {"h": adapter}, trials=1, frozen=FROZEN, out=tmp_path)
     assert [e.infra_error for e in eps] == [False, False, True]
+
+
+def test_a_task_that_makes_the_adapter_raise_does_not_stop_the_tasks_behind_it():
+    asked = []
+
+    def adapter(tasks, trial):
+        for t in tasks:
+            asked.append(t.id)
+            if t.id in ("t0", "t2", "t3"):
+                raise KeyError("order")
+            yield Episode(t.id, state_ok=True)
+
+    with pytest.warns(UserWarning, match="KeyError") as caught:
+        eps = run(cases(6), {"h": adapter}, trials=1, frozen=FROZEN)
+    assert [e.task_id for e in eps if e.infra_error] == ["t0", "t2", "t3"]
+    assert [g.passed for g in cases(6).grade(eps)] == [False, True, False, False, True, True]
+    assert asked == [f"t{i}" for i in range(6)] and len(caught) == 1  # nothing ran twice
+
+
+def test_a_function_that_raises_loses_only_the_task_that_raised():
+    def adapter(tasks, trial):  # it returns a list, so an error loses every episode in it
+        episodes = []
+        for t in tasks:
+            if t.id == "t1":
+                raise KeyError("order")
+            episodes.append(Episode(t.id, state_ok=True))
+        return episodes
+
+    with pytest.warns(UserWarning, match="KeyError"):
+        eps = run(cases(3), {"h": adapter}, trials=1, frozen=FROZEN)
+    assert [e.task_id for e in eps if e.infra_error] == ["t1"]
 
 
 def test_an_impossible_or_unsaveable_episode_stops_the_run_at_once(tmp_path):
@@ -345,6 +383,10 @@ def test_the_fingerprint_is_the_same_in_every_process():
     assert len(found) == 1 and found != {b""}
     with pytest.raises(ValueError, match=r"task 't'.*object at"):  # an address in memory
         fingerprint([Task("t", object(), ())])
+    with pytest.raises(ValueError, match=r"task 't'.*\[0 0 \.\.\. 0 0\]"):  # a long array
+        fingerprint([Task("t", type("array", (), {"__str__": lambda a: "[0 0 ... 0 0]"})(), ())])
+    with pytest.raises(ValueError, match="task 't': keys must be"):
+        fingerprint([Task("t", {(0, 1): "x"}, ())])
 
 
 def test_changing_a_check_changes_the_fingerprint_and_blocks_comparison():
@@ -420,6 +462,8 @@ def test_the_verdicts_of_a_judge_can_be_kept_with_a_run(tmp_path):
     run(uc, {"h": passing}, trials=1, frozen=FROZEN, out=tmp_path)
     episodes = load(tmp_path)
     judge(uc.tasks, episodes, "polite", lambda task, e: True)
+    with pytest.raises(ValueError, match="holds 1 more run"):  # a sample would replace the run
+        save([], tmp_path)
     save(episodes, tmp_path)
     assert load_runs(uc, tmp_path)["h"][0].passed
 
@@ -438,7 +482,7 @@ def test_saved_runs_come_back_graded_by_harness(tmp_path):
 
 def test_a_harness_that_is_missing_from_a_saved_run_is_noticed(tmp_path):
     run(cases(), {"a": passing, "b": passing}, trials=1, frozen=FROZEN, out=tmp_path)
-    save([e for e in load(tmp_path) if e.harness == "a"], tmp_path)
+    overwrite(tmp_path / "episodes.jsonl", [e for e in load(tmp_path) if e.harness == "a"])
     with pytest.raises(ValueError, match="no episodes of harness 'b'"):
         load_runs(cases(), tmp_path)
 
@@ -489,6 +533,6 @@ def test_saved_runs_need_every_task_and_trial_exactly_once(tmp_path, change):
         eps[0].trial = 2
     elif change == "none":
         eps = []
-    save(eps, path)
+    overwrite(path, eps)
     with pytest.raises(ValueError, match=r"task|trial|no episodes"):
         load_runs(uc, path)

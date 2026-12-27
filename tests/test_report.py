@@ -100,6 +100,22 @@ def test_a_comparison_names_the_tasks_it_left_out():
     assert "Left out, every run of one harness was lost: t3." in text
 
 
+@pytest.mark.parametrize("infra, counted", [("fail", "count as failed"), ("drop", "are left out")])
+def test_a_comparison_counts_the_runs_that_the_provider_broke(infra, counted):
+    uc, base = grades_for({f"t{i}": [True] * 3 for i in range(8)}, "old", infra=infra)
+    _, cand = grades_for({f"t{i}": [True] * 3 for i in range(8)}, "new")
+    assert "broken runs" not in comparison(compare(uc, base, cand))
+    base[0].episode.infra_error = True
+    text = comparison(compare(uc, uc.grade([g.episode for g in base]), cand))
+    assert f"Infrastructure errors: 1 of 24 runs of old, 0 of 24 of new. They {counted}." in text
+
+
+def test_a_name_cannot_break_a_table():
+    _, gs = grades_for({"a": [True, True]})
+    row = table({"a|b\nc": summarize(gs)}).splitlines()[2]
+    assert row.startswith(r"| a\|b c | 1.000")
+
+
 def test_a_ranking_shows_the_places_the_evidence_allows():
     uc, a = grades_for({f"t{i}": [False] * 3 for i in range(12)}, "a")
     _, b = grades_for({f"t{i}": [True] * 3 for i in range(12)}, "b")
@@ -210,6 +226,9 @@ def test_the_frontier_plot_keeps_labels_inside_names_what_it_left_out_and_can_zo
     assert ticks[0] == "0.000" and float(ticks[-1]) == 0.006  # no half-empty axis
     places = re.findall(r'class="halo \w+" x="(-?[\d.]+)" y="(-?[\d.]+)"', text)
     assert len(places) == 2 and all(0 < float(a) < 640 and 0 < float(b) < 452 for a, b in places)
+    many = sums | {f"unpriced-{i}": {"cost_per_task": None, "success": 0.9} for i in range(20)}
+    (note,) = re.findall(r">(Left out.*?)<", frontier_svg(many, "cost_per_task", "success"))
+    assert note.endswith("&#8230;") and 76 + 7.2 * len(note.replace("&#8230;", "…")) <= 640
     zoomed = frontier_svg(sums, "cost_per_task", "success", zero=False)
     ticks = re.findall(r'text-anchor="middle" class="mut" fill="#666">([\d.]+)<', zoomed)
     assert float(ticks[0]) > 0.004  # the axis starts just below the data
@@ -300,7 +319,8 @@ def test_figures_are_ascii_so_that_no_encoding_can_break_them():
 
 
 def test_figures_escape_what_a_harness_or_a_task_is_called():
-    uc = UseCase("u", [task(state(), id="<b>&\x07")])
-    grades = {"<i>": uc.grade([Episode("<b>&\x07", "<i>", 0, actions=[Action("a")])])}
+    odd = "<b>&\x07\ufffe\ud83d"  # XML has no bell, no U+FFFE and no half of an emoji
+    uc = UseCase("u", [task(state(), id=odd)])
+    grades = {"<i>": uc.grade([Episode(odd, "<i>", 0, actions=[Action("a")])])}
     texts = [t.text for t in ET.fromstring(failure_map_svg(grades)).iter(f"{SVG}text")]
     assert "<b>&" in texts and "<i>" in texts

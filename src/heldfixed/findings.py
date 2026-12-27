@@ -19,6 +19,7 @@ from heldfixed.core import Episode, Grade, Task, grade
 from heldfixed.decisions import MIN_UNITS
 from heldfixed.metrics import by_harness, by_task, cluster
 from heldfixed.plan import smallest_margin
+from heldfixed.runner import stored_input
 from heldfixed.stats import mean_interval
 from heldfixed.usecase import UseCase
 
@@ -75,7 +76,7 @@ def _tasks(tasks: Sequence[Task]) -> Iterator[Finding]:
         )
     same: dict[str, list[Task]] = defaultdict(list)
     for t in tasks:
-        same[json.dumps(t.input, sort_keys=True, default=str)].append(t)
+        same[json.dumps(stored_input(t), sort_keys=True)].append(t)
     copies = [ts for ts in same.values() if len(ts) > 1]
     if leaked := [t for ts in copies if len({t.split for t in ts}) > 1 for t in ts]:
         yield Finding(

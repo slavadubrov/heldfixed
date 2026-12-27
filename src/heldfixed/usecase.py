@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from math import isfinite
 
@@ -28,11 +28,11 @@ class UseCase:
     name: str
     tasks: list[Task]
     _: KW_ONLY
-    gates: dict[str, Bound] = field(default_factory=dict)
-    metrics: dict[str, Metric] = field(default_factory=dict)
+    gates: Mapping[str, Bound] = field(default_factory=dict)
+    metrics: Mapping[str, Metric] = field(default_factory=dict)
     margin: float = 0.0
     version: str = "1"
-    guardrails: dict[str, Bound] = field(default_factory=dict)
+    guardrails: Mapping[str, Bound] = field(default_factory=dict)
     infra: str = "fail"
 
     def __post_init__(self) -> None:

@@ -6,17 +6,21 @@ has one check per task, the score of the tool. To check more, such as actions th
 never happen, grade the episodes with a UseCase of your own.
 
 One name must mean one harness: two versions or two settings of an agent are refused, until
-you import each one alone and name it with ``harness``.
+you import each one alone and name it with ``harness``. A change that the tool did not record,
+such as an edited prompt file, cannot be seen here.
 """
 
 from __future__ import annotations
 
 import json
+import warnings
 import zipfile
 from collections import Counter, defaultdict
 from collections.abc import Generator, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
+from importlib import import_module
+from math import isnan
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -24,24 +28,30 @@ from heldfixed.core import Action, Episode, Task, state
 from heldfixed.usecase import UseCase
 
 Imported = tuple[UseCase, list[Episode], dict[str, Any]]
-# What Harbor lets you change in an agent, beside the agent's own ``kwargs``.
-HARBOR_SETTINGS = (
-    "import_path",
-    "skills",
-    "mcp_servers",
-    "override_timeout_sec",
-    "max_timeout_sec",
-)
-INSPECT_VALUES = {"C": 1.0, "P": 0.5, "I": 0.0, "N": 0.0}
+# What Harbor records of an agent and its environment that does not change what the agent does.
+# The name of the agent, its model and the endpoint are compared on their own.
+HARBOR_FREE = {
+    *("name", "model_name", "base_url", "model_api_key_name", "skip_model_parsing"),
+    *("n_concurrent", "concurrency_group", "override_setup_timeout_sec"),
+    *("include_logs", "exclude_logs"),
+    *("type", "delete", "force_build", "stream", "record"),
+    *("cpu_enforcement_policy", "memory_enforcement_policy"),
+}
+# The words that Inspect counts as numbers.
+INSPECT_WORDS = {"C": 1.0, "P": 0.5, "I": 0.0, "N": 0.0}
+INSPECT_WORDS |= {"yes": 1.0, "true": 1.0, "no": 0.0, "false": 0.0}
 # Settings that change how Inspect calls a model, and not what the model answers.
 TRANSPORT = {"max_connections", "max_retries", "timeout", "attempt_timeout"}
 NOT_RUN = ("approval", "parsing")  # errors of a tool call that Inspect did not carry out
 
 
 class _Run(NamedTuple):
+    file: Path
     started: tuple[float, int]  # the trials of a task are numbered in this order
     model: dict[str, Any]  # its name and settings, which must be held fixed
     settings: dict[str, Any]  # of the harness
+    limits: dict[str, Any]  # of the task; another task may have others
+    commit: str | None  # of the code that ran
     task: Task
     episode: Episode
 
@@ -60,26 +70,50 @@ def from_harbor(
     the verifier wrote several. A trial without a valid reward is an infrastructure error;
     an agent that ran out of time and was still verified is not. ``harness`` renames the
     agent. ``model`` selects one when the folder has several."""
-    runs = []
-    for file in sorted(Path(path).rglob("result.json")):
+    runs: dict[Any, _Run] = {}
+    trials: set[Path] = set()
+    # The upper folders first: a file inside the folder of a trial was left by its agent.
+    for file in sorted(Path(path).rglob("result.json"), key=lambda f: (len(f.parts), f)):
+        if not trials.isdisjoint(file.parents):
+            continue
         with _named(file):
             r = json.loads(file.read_text(encoding="utf-8"))
             if "task_name" not in r:  # the summary of a job
                 continue
+            trials.add(file.parent)
+            config = r.get("config") or {}
+            # A trial that Harbor graded again is a copy with the id of the first one.
+            key = (config.get("source_trial") or {}).get("trial_id") or r.get("id") or file
+            if key in runs:
+                raise ValueError(
+                    f"it is the same run as {runs[key].file}, graded again or copied; import one"
+                    " of the two alone"
+                )
             e = _harbor_episode(r, score, passing)
-            agent, provider = r["agent_info"], r["agent_info"].get("model_info") or {}
-            config = (r.get("config") or {}).get("agent") or {}
-            e.harness = harness or agent["name"]
-            held = {"model": _harbor_model(r), "provider": provider.get("provider")}
-            held["base_url"] = config.get("base_url")
-            settings = {"agent": agent["name"], "version": agent.get("version")}
-            settings |= {k: config.get(k) or None for k in HARBOR_SETTINGS}
-            settings |= config.get("kwargs") or {}
+            e.harness = harness or r["agent_info"]["name"]
+            provider = (r["agent_info"].get("model_info") or {}).get("provider")
+            held = {"model": _harbor_model(r), "provider": provider}
+            held["base_url"] = (config.get("agent") or {}).get("base_url")
             tags = (r["source"],) if r.get("source") else ()
             task = Task(e.task_id, {"checksum": r["task_checksum"]}, (state(),), tags=tags)
             started = (_when(r.get("started_at")), len(runs))
-            runs.append(_Run(started, held, settings, task, e))
-    return _collect("harbor", runs, model, path)
+            runs[key] = _Run(file, started, held, _harbor_settings(r), {}, None, task, e)
+    return _collect("harbor", list(runs.values()), model, path)
+
+
+def _harbor_settings(r: Mapping[str, Any]) -> dict[str, Any]:
+    config = r.get("config") or {}
+    agent, environment = dict(config.get("agent") or {}), config.get("environment") or {}
+    settings = dict(agent.pop("kwargs", None) or {})
+    settings |= {k: v or None for k, v in agent.items() if k not in HARBOR_FREE}
+    settings |= {
+        f"environment.{k}": v or None for k, v in environment.items() if k not in HARBOR_FREE
+    }
+    for k in ("extra_instructions", "extra_instruction_paths", "user_agent"):
+        settings[k] = config.get(k) or None
+    times = config.get("agent_timeout_multiplier") or config.get("timeout_multiplier")
+    settings["timeout_multiplier"] = times or 1.0
+    return settings | {k: r["agent_info"].get(k) for k in ("name", "version")}
 
 
 def _harbor_model(r: Mapping[str, Any]) -> str:
@@ -96,7 +130,7 @@ def _harbor_episode(r: Mapping[str, Any], score: str | None, passing: float) -> 
     e = Episode(
         task_id=r["task_name"],
         status=raised[0]["exception_type"] if raised else "completed",
-        state_ok=_choose(rewards, score, "reward") >= passing if valid else None,
+        state_ok=_passes(_choose(rewards, score, "reward")[1], passing) if valid else None,
         cost_usd=_total(u.get("cost_usd") for u in used),
         latency_s=_total(_seconds(p.get("agent_execution")) for p in parts),
         input_tokens=_total(u.get("n_input_tokens") for u in used),
@@ -121,11 +155,12 @@ def from_inspect(
 ) -> Imported:
     """The samples of an Inspect log, ``.eval`` or ``.json``, or of a folder of logs.
 
-    A run passes when its score is at least ``passing``, with C, P and I as 1, 0.5 and 0.
-    ``score`` names the scorer when there are several. The harness is the solver, or what
-    you pass as ``harness``. The calls and the time of a scorer do not count as the
-    harness's. A sample that raised an error is an infrastructure error, unless a retry
-    replaced it. ``model`` selects one when the folder has several."""
+    A run passes when its score is at least ``passing``, with C, P and I as 1, 0.5 and 0; it
+    is undecided when the scorer gave no score. ``score`` names the scorer when there are
+    several. The harness is the solver, or what you pass as ``harness``. The calls and the
+    time of a scorer do not count as the harness's. A sample that raised an error or that you
+    invalidated is an infrastructure error, unless a retry replaced it. ``model`` selects one
+    when the folder has several."""
     runs: dict[tuple[Any, ...], _Run] = {}
     root = Path(path)
     for file in [root] if root.is_file() else sorted(root.rglob("*")):
@@ -133,13 +168,19 @@ def from_inspect(
             continue
         with _named(file):
             for log, s in _inspect_samples(file):
-                run = _inspect_run(log, s, score, passing)
+                run = _inspect_run(file, log, s, score, passing)
                 if harness:
                     run.episode.harness = harness
                 # A retry has the task_id of the first log. It copies the finished samples
-                # and runs the others again.
+                # and runs the others again. A log that was scored again has the same time.
                 key = (log["eval"].get("task_id") or file, s["id"], s["epoch"])
-                if key not in runs or runs[key].started <= run.started:
+                old = runs.setdefault(key, run)
+                if old.started == run.started and old.episode.state_ok != run.episode.state_ok:
+                    raise ValueError(
+                        f"sample {s['id']!r} has another score in {old.file}; import one of the"
+                        " two logs alone"
+                    )
+                if old.started < run.started:
                     runs[key] = run
     return _collect("inspect", list(runs.values()), model, path)
 
@@ -152,6 +193,9 @@ def _inspect_samples(file: Path) -> Iterator[tuple[dict[str, Any], dict[str, Any
             for s in log.get("samples") or []:
                 yield log, s
         return
+    if not hasattr(zipfile, "ZIP_ZSTANDARD"):  # before Python 3.14
+        with suppress(ImportError):
+            import_module("zipfile_zstd")  # Inspect installs it there, to read its own logs
     with zipfile.ZipFile(file) as z:
         if "header.json" not in z.namelist():
             raise ValueError("it has no header.json: the evaluation did not finish")
@@ -162,24 +206,36 @@ def _inspect_samples(file: Path) -> Iterator[tuple[dict[str, Any], dict[str, Any
                     yield log, json.loads(z.read(name))
         except NotImplementedError:
             raise ValueError(
-                "it is compressed with zstd, which Python reads from version 3.14; convert it"
-                " with `inspect log convert --to json`"
+                "it is compressed with zstd, which Python reads from version 3.14; install"
+                " zipfile-zstd, or convert the log with `inspect log convert --to json"
+                " --output-dir DIR LOG`"
             ) from None
 
 
 def _inspect_run(
-    log: Mapping[str, Any], s: Mapping[str, Any], score: str | None, passing: float
+    file: Path, log: Mapping[str, Any], s: Mapping[str, Any], score: str | None, passing: float
 ) -> _Run:
     spec, plan = log["eval"], log.get("plan") or {}
     steps = plan.get("steps") or []
     e = _inspect_episode(s)
     e.task_id = f"{spec['task']}/{s['id']}"
     e.harness = spec.get("solver") or "+".join(p["solver"] for p in steps)
+    limits = {
+        k: v
+        for k, v in (spec.get("config") or {}).items()
+        if "_limit" in k or k in ("approval", "review", "sentinel")
+    }
+    limits["task_args"] = spec.get("task_args") or None
     if not e.infra_error:
-        scores = {name: v["value"] for name, v in (s.get("scores") or {}).items()}
-        e.state_ok = _choose(scores, score, "") >= passing
+        # A scorer that gave this sample no score still stands in the results of the log.
+        results = (log.get("results") or {}).get("scores") or []
+        scores = dict.fromkeys(x["scorer"] for x in results if "scorer" in x)
+        scores |= {name: v["value"] for name, v in (s.get("scores") or {}).items()}
+        limits["score"], value = _choose(scores, score, "")
+        e.state_ok = _passes(value, passing)
     called = {**(spec.get("model_generate_config") or {}), **(plan.get("config") or {})}
     held = {"model": spec["model"], "base_url": spec.get("model_base_url")}
+    held |= {k: spec.get(k) or None for k in ("model_args", "model_roles")}
     held |= {k: v for k, v in called.items() if k not in TRANSPORT}
     settings: dict[str, Any] = {"solver": e.harness}
     for step in steps:
@@ -190,7 +246,9 @@ def _inspect_run(
         question = [[m["role"], m["content"]] for m in question]
     asked = {"input": question, "target": s.get("target")}
     task = Task(e.task_id, asked, (state(),), tags=(spec["task"],))
-    return _Run((_when(spec.get("created")), s["epoch"]), held, settings, task, e)
+    started = (_when(spec.get("created")), s["epoch"])
+    commit = (spec.get("revision") or {}).get("commit")
+    return _Run(file, started, held, settings, limits, commit, task, e)
 
 
 def _inspect_episode(s: Mapping[str, Any]) -> Episode:
@@ -206,7 +264,7 @@ def _inspect_episode(s: Mapping[str, Any]) -> Episode:
     if not recorded:
         usage = list((s.get("model_usage") or {}).values())
     cached = ("input_tokens_cache_read", "input_tokens_cache_write")
-    limit, error = s.get("limit"), s.get("error")
+    limit, error = s.get("limit"), s.get("error") or s.get("invalidation")
     return Episode(
         task_id="",
         status=f"{limit['type']} limit" if limit else "error" if error else "completed",
@@ -221,7 +279,9 @@ def _inspect_episode(s: Mapping[str, Any]) -> Episode:
         output_tokens=_total(u.get("output_tokens") for u in usage),
         model_calls=len(calls) if recorded else None,
         models=sorted({ev["model"] for ev in calls}),
-        error=error["message"][:300] if error else None,
+        error=(error.get("message") or error.get("reason") or "invalidated")[:300]
+        if error
+        else None,
         infra_error=bool(error),
     )
 
@@ -257,8 +317,8 @@ def _named(file: Path) -> Generator[None]:
         raise ValueError(f"{file} is damaged or not a run: {exc!r}") from None
 
 
-def _choose(scores: Mapping[str, Any], name: str | None, usual: str) -> float:
-    """One number out of the scores of a run."""
+def _choose(scores: Mapping[str, Any], name: str | None, usual: str) -> tuple[str, float | None]:
+    """One score of a run, with its name. It is None when the scorer gave none."""
     if not scores:
         raise ValueError("a run has no score; score the runs before you import them")
     if name is None:
@@ -266,10 +326,18 @@ def _choose(scores: Mapping[str, Any], name: str | None, usual: str) -> float:
     if name not in scores:
         raise ValueError(f"choose one with score=; it has {', '.join(sorted(scores))}")
     value = scores[name]
-    value = INSPECT_VALUES.get(value, value) if isinstance(value, str) else value
-    if not isinstance(value, int | float):
+    if isinstance(value, str):
+        value = INSPECT_WORDS.get(value, INSPECT_WORDS.get(value.lower(), value))
+        with suppress(ValueError):
+            value = float(value)
+    if not isinstance(value, int | float | None):
         raise ValueError(f"the score {name!r} is not one number: {value!r}")
-    return value
+    return name, value
+
+
+def _passes(value: float | None, passing: float) -> bool | None:
+    """Undecided without a score. Inspect writes NaN when it has none."""
+    return None if value is None or isnan(value) else value >= passing
 
 
 def _total[N: int | float](values: Iterable[N | None]) -> N | None:
@@ -298,10 +366,21 @@ def _collect(tool: str, runs: list[_Run], model: str | None, path: Path | str) -
         raise ValueError(f"no {tool} runs under {path}" + (f" with model {model}" if model else ""))
     if differ := _differ(run.model for run in runs):
         raise ValueError(f"the model settings under {path} are not held fixed ({differ})")
-    by_harness = defaultdict(list)
+    same: defaultdict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    commits: defaultdict[str, set[str]] = defaultdict(set)
     for run in runs:
-        by_harness[run.episode.harness].append(run.settings)
-    for name, settings in by_harness.items():
+        name = run.episode.harness
+        same[name, ""].append(run.settings)
+        same[name, run.task.id].append(run.limits)
+        commits[name] |= {run.commit} if run.commit else set()
+    for name, found in commits.items():
+        if len(found) > 1:
+            warnings.warn(
+                f"{name!r} ran at different commits ({', '.join(sorted(found))}); if it changed"
+                " between them, import each one alone, under its own name with harness=",
+                stacklevel=3,
+            )
+    for (name, _), settings in same.items():
         if differ := _differ(settings):
             raise ValueError(
                 f"{name!r} ran with different settings ({differ}); import each one alone, under"
@@ -309,7 +388,8 @@ def _collect(tool: str, runs: list[_Run], model: str | None, path: Path | str) -
             )
     tasks: dict[str, Task] = {}
     trials: Counter[tuple[str, str]] = Counter()
-    for _, _, _, task, e in sorted(runs, key=lambda run: run.started):
+    for run in sorted(runs, key=lambda run: run.started):
+        task, e = run.task, run.episode
         if tasks.setdefault(task.id, task).input != task.input:
             raise ValueError(f"task {task.id!r} changed between trials; import each version alone")
         e.trial = trials[e.harness, e.task_id]

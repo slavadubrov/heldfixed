@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +18,7 @@ EXAMPLES = Path(__file__).parents[1] / "examples"
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
-    """The saved runs of the example: three harnesses, sixteen tasks, three trials."""
+    """The saved runs of the example: three harnesses, sixteen tasks, six trials."""
     sys.path.insert(0, str(EXAMPLES))
     import refund_desk
 
@@ -24,7 +26,7 @@ def runs(tmp_path_factory):
     run(
         refund_desk.USECASE,
         refund_desk.HARNESSES,
-        trials=3,
+        trials=6,
         frozen={"model": "simulated"},
         out=out,
     )
@@ -32,6 +34,16 @@ def runs(tmp_path_factory):
 
 
 USECASE = ["--usecase", "refund_desk:USECASE"]
+
+
+def test_a_reader_that_stops_early_is_no_error(runs):
+    # As in: heldfixed digest runs/today --usecase my_tasks | head -3
+    read, write = os.pipe()
+    os.close(read)
+    command = [sys.executable, "-m", "heldfixed.cli", "digest", runs, *USECASE]
+    done = subprocess.run(command, stdout=write, stderr=subprocess.PIPE, cwd=EXAMPLES)
+    os.close(write)
+    assert done.stderr == b"" and done.returncode == 1
 
 
 def call(capsys, *args):
@@ -65,7 +77,8 @@ def test_compare_exits_with_its_decision(runs, capsys):
     assert code == 0 and out.startswith("**guarded** against **agent** on 16 tasks: **adopt**")
     code, out = call(capsys, "compare", runs, *USECASE, "--base", "guarded", "--candidate", "agent")
     assert code == 10 and "**reject**" in out
-    code, out = call(capsys, "compare", runs, *USECASE, *pair, "--step", "--json")
+    pair = ["--base", "guarded", "--candidate", "workflow"]
+    code, out = call(capsys, "compare", runs, *USECASE, *pair, "--json")
     data = json.loads(out)
     assert code == 11 and data["decision"] == "inconclusive"
     success = [s["success"] for s in data["summaries"].values()]
@@ -117,7 +130,7 @@ def test_the_figures_and_the_digest_go_to_standard_output(runs, capsys):
     assert call(capsys, "frontier", runs, *USECASE, "--x", "latency_p95")[1].startswith("<svg")
     assert call(capsys, "failures", runs, *USECASE, "--by", "runs")[1].startswith("<svg")
     out = call(capsys, "digest", runs, *USECASE)[1]
-    assert out.count("\n# ") == 2 and "## question-window: 0 of 3 runs passed" in out
+    assert out.count("\n# ") == 2 and "## question-window: 0 of 6 runs passed" in out
 
 
 def test_a_custom_metric_can_be_lower_is_better(tmp_path, capsys, monkeypatch):

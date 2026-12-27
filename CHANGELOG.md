@@ -11,6 +11,7 @@ name on PyPI belongs to another project.
 - `plan` says how many tasks a difference needs, and what the tasks you have can show.
 - `rank` orders several harnesses and gives each one the range of places that the runs allow.
 - `run(..., resume=True)` continues a run that stopped, or adds trials to it.
+- An adapter that raises loses one task, and no longer every task of the batch.
 - `Task.cluster` marks tasks that are not independent, and every interval respects it.
 - `Task.tags` with `tag_table` and `summarize --by-tag` show success for each kind of task.
 - New checks on the order and the repetition of actions: `only`, `before`, `no_repeats`.
@@ -32,8 +33,10 @@ name on PyPI belongs to another project.
   0.14 or more, 100 tasks 0.03.
 - **A base below its bar is no longer enough.** The old rule replaced a base that missed a gate with
   any candidate that met all of them, even on 3 tasks, and even when the runs showed a loss of
-  success. Such a candidate now needs 6 independent tasks, no loss above the margin and no broken
-  guardrail.
+  success. Now it takes 6 independent tasks, a better value of the gate's metric that is not chance,
+  and no loss of success or broken guardrail that the intervals establish.
+- **Runs that the provider broke no longer decide.** They still count as failed. When a harness is
+  adopted or rejected only because of them, the result is inconclusive.
 - **Intervals are wider with few tasks.** A mean over tasks has Student's t interval in place of a
   bootstrap. The interval of a success rate is never 1 to 1.
 - **Violations are compared as shares of the runs**, because two harnesses can have different numbers
@@ -48,6 +51,7 @@ Replace the import `harness_evals` with `heldfixed`, and the command `harness-ev
 | --- | --- |
 | `Episode()` has `actions=[]` | `actions=None`, which means "not recorded"; pass `[]` when the harness did nothing |
 | `reply=None` counts as an empty reply | it means "not recorded", and a check of the reply stays undecided; pass `""` when nothing was sent |
+| a check or a judge that returns `1` or a match is undecided | it is an error; return `True`, `False` or `None` |
 | a failed `never_says` is not a violation | it is one; `never_says(..., critical=False)` keeps the old meaning, and old runs need it |
 | `UseCase("desk", tasks, gates)` | `UseCase("desk", tasks, gates=gates)`; the rules are keywords |
 | `table(summaries, extra=[...])` | `table(summaries)`; your own metrics appear by themselves |

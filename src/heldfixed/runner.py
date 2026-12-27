@@ -25,7 +25,7 @@ from heldfixed.metrics import by_harness
 from heldfixed.usecase import UseCase
 
 # (tasks, trial) -> one episode per task. A generator is best: each episode it yields is
-# saved at once, and an error later in the batch does not lose it.
+# saved at once, and an error on a later task does not lose it.
 Adapter = Callable[[list[Task], int], Iterable[Episode]]
 Key = tuple[str, int, str]  # harness, trial, task id
 
@@ -38,22 +38,26 @@ def fingerprint(tasks: Iterable[Task]) -> str:
     only when their fingerprints match: a changed check makes a different evaluation."""
     h = hashlib.sha256()
     for t in sorted(tasks, key=lambda t: t.id):
-        row = [t.id, t.split, _input(t), [(c.name, c.critical) for c in t.checks]]
+        row = [t.id, t.split, stored_input(t), [(c.name, c.critical) for c in t.checks]]
         h.update(json.dumps(row, sort_keys=True).encode())
     return h.hexdigest()[:16]
 
 
-def _input(task: Task) -> Any:
+def stored_input(task: Task) -> Any:
     """The input of a task as JSON holds it, the same in every process."""
 
     def store(value: Any) -> Any:
         if isinstance(value, set | frozenset):  # its order changes with every start of Python
             return sorted(value, key=repr)
-        if " at 0x" in (text := str(value)):  # an address in memory
+        text = str(value)
+        if " at 0x" in text or "..." in text:  # an address in memory, or a shortened array
             raise ValueError(f"task {task.id!r}: the input holds {text}; use data in its place")
         return text
 
-    return json.loads(json.dumps(task.input, default=store))
+    try:
+        return json.loads(json.dumps(task.input, default=store))
+    except TypeError as exc:  # a key of a dict that JSON does not have, such as a tuple
+        raise ValueError(f"task {task.id!r}: {exc}") from None
 
 
 def run(
@@ -113,7 +117,7 @@ def run(
                         file.write(_line(e))
     episodes = [done[name, trial, t.id] for trial in range(trials) for name in names for t in tasks]
     if folder is not None:
-        save(episodes, folder / EPISODES)
+        _write(episodes, folder)
         _replace(folder / MANIFEST, [json.dumps({**manifest, "finished": _now()}, indent=2) + "\n"])
     return episodes
 
@@ -143,40 +147,33 @@ def _open(folder: Path, manifest: dict[str, Any], resume: bool) -> dict[Key, Epi
         whole = path.read_text(encoding="utf-8") if path.exists() else ""
         # A line without its end is a write that the interruption cut.
         kept = _parse(whole[: whole.rfind("\n") + 1], path)
-        done = {(e.harness, e.trial, e.task_id): e for e in kept if not e.infra_error}
+        done = {_key(e): e for e in kept if not e.infra_error}
     elif (folder / EPISODES).exists():
         raise ValueError(f"{folder} holds episodes and no manifest; choose another folder")
     folder.mkdir(parents=True, exist_ok=True)
     _replace(folder / MANIFEST, [text])  # first: episodes without it cannot be continued
-    save(done.values(), folder / EPISODES)
+    _write(done.values(), folder)
     return done
 
 
 def _observe(
     name: str, adapter: Adapter, tasks: list[Task], trial: int, warned: set[str]
 ) -> Iterator[Episode]:
-    """One clean episode per task. A task that the adapter returned nothing for is recorded
-    as an infrastructure error, not dropped."""
-
-    def call() -> Iterator[Episode]:
-        yield from adapter(deepcopy(tasks), trial)
-
-    waiting = {t.id for t in tasks}
-    results, error = call(), "no episode returned"
-    while True:
-        try:
-            e = next(results)
-        except StopIteration:
-            break
-        except Exception as exc:
-            error = f"adapter raised {exc!r}"[:300]
-            if name not in warned:  # a bug in an adapter must not pass as a low score
-                warned.add(name)
-                warnings.warn(
-                    f"harness {name!r}: {error}; the unfinished tasks of the batch count as"
-                    " infrastructure errors",
-                    stacklevel=3,
-                )
+    """One clean episode per task. A task without one is recorded as an infrastructure
+    error, not dropped. When a generator raises, that is its first unfinished task, and the
+    others run one at a time: a task that always raises must not stop the ones behind it. A
+    function that raises has returned nothing, so there every task runs alone."""
+    waiting, error, unclear = {t.id: t for t in tasks}, "", False
+    results: Any
+    try:
+        results = adapter(deepcopy(tasks), trial)
+    except Exception as exc:
+        results, unclear = [exc], len(tasks) > 1
+    if not isinstance(results, Iterable):
+        raise TypeError(f"harness {name!r} returned {results!r}, not its episodes")
+    for e in _and_error(results):
+        if isinstance(e, Exception):
+            error = f"adapter raised {e!r}"[:300]
             break
         if not isinstance(e, Episode):
             raise TypeError(f"harness {name!r} returned {e!r}, not an Episode")
@@ -184,11 +181,30 @@ def _observe(
             raise ValueError(
                 f"harness {name!r} returned a second or unrequested episode {e.task_id}"
             )
-        waiting.remove(e.task_id)
+        del waiting[e.task_id]
         yield _clean(e, name, trial)
-    for t in tasks:
-        if t.id in waiting:
-            yield Episode(t.id, name, trial, status="error", infra_error=True, error=error)
+    if error and name not in warned:  # a bug in an adapter must not pass as a low score
+        warned.add(name)
+        warnings.warn(
+            f"harness {name!r}: {error}; a task that raises counts as an infrastructure error,"
+            " and the others that are left run one at a time",
+            stacklevel=3,
+        )
+    left = list(waiting.values())
+    lost = [] if unclear else left[:1] if error else left
+    for t in lost:
+        why = error or "no episode returned"
+        yield Episode(t.id, name, trial, status="error", infra_error=True, error=why)
+    for t in left[len(lost) :]:
+        yield from _observe(name, adapter, [t], trial, warned)
+
+
+def _and_error(results: Iterable[Any]) -> Iterator[Any]:
+    """The results, and last the exception that stopped them."""
+    try:
+        yield from results
+    except Exception as exc:
+        yield exc
 
 
 def _clean(e: Episode, name: str, trial: int) -> Episode:
@@ -232,7 +248,7 @@ def save_run(
         manifest["tasks"] = [
             {
                 "id": t.id,
-                "input": _input(t),
+                "input": stored_input(t),
                 "tags": t.tags,
                 "cluster": t.cluster,
             }
@@ -240,7 +256,7 @@ def save_run(
         ]
     comparable(manifest, manifest)  # it names a model
     folder.mkdir(parents=True, exist_ok=True)
-    save(clean, folder / EPISODES)
+    _write(clean, folder)
     _replace(folder / MANIFEST, [json.dumps(manifest, indent=2) + "\n"])
 
 
@@ -282,8 +298,23 @@ def comparable(a: Mapping[str, Any], b: Mapping[str, Any]) -> None:
 
 def save(episodes: Iterable[Episode], path: Path | str) -> None:
     """Write one JSON line per episode to a file, or to the file of a run's folder. The old
-    file stays until every line is written."""
-    _replace(_file(path), map(_line, episodes))
+    file stays until every line is written. A part of a run cannot replace the whole one."""
+    path, episodes = _file(path), list(episodes)
+    held = load(path) if (path.parent / MANIFEST).exists() and path.exists() else []
+    if lost := len({_key(e) for e in held} - {_key(e) for e in episodes}):
+        raise ValueError(
+            f"{path} holds {lost} more run{'s' * (lost != 1)}, which this would delete; save all"
+            " of them, or choose another file"
+        )
+    _replace(path, map(_line, episodes))
+
+
+def _write(episodes: Iterable[Episode], folder: Path) -> None:
+    _replace(folder / EPISODES, map(_line, episodes))
+
+
+def _key(e: Episode) -> Key:
+    return e.harness, e.trial, e.task_id
 
 
 def load(path: Path | str) -> list[Episode]:

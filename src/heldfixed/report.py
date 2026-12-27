@@ -35,7 +35,10 @@ LABELS = {
 
 
 def markdown_table(head: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
-    top, *rest = ("| " + " | ".join(row) + " |" for row in (head, *rows))
+    def cell(text: str) -> str:
+        return " ".join(text.splitlines()).replace("|", r"\|")
+
+    top, *rest = ("| " + " | ".join(map(cell, row)) + " |" for row in (head, *rows))
     return "\n".join([top, "|---" * len(head) + "|", *rest])
 
 
@@ -107,7 +110,14 @@ def comparison(c: Comparison) -> str:
     if c.left_out:
         lines.append(f"Left out, every run of one harness was lost: {', '.join(c.left_out)}.")
     # By position, base then candidate: a caller may have renamed c.base and c.candidate.
-    models = [s["models"] for s in c.summaries.values()]
+    sb, sc = c.summaries.values()
+    if sb["infra_errors"] or sc["infra_errors"]:
+        lines.append(
+            f"Infrastructure errors: {sb['infra_errors']} of {sb['episodes']} runs of {c.base},"
+            f" {sc['infra_errors']} of {sc['episodes']} of {c.candidate}. They"
+            f" {'are left out' if sb['dropped'] or sc['dropped'] else 'count as failed'}."
+        )
+    models = [sb["models"], sc["models"]]
     if all(models) and models[0] != models[1]:  # the model was meant to stay fixed
         lines.append(f"The models differ: {', '.join(models[0])} against {', '.join(models[1])}.")
     lines.append(

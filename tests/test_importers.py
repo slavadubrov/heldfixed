@@ -1,4 +1,5 @@
 import json
+import re
 import zipfile
 
 import pytest
@@ -134,14 +135,28 @@ def test_an_import_holds_one_model_and_one_version_of_a_harness(tmp_path):
 @pytest.mark.parametrize(
     "setting, other, named",
     [
-        ({"kwargs": {"reasoning_effort": "low", "x": 1}}, {"kwargs": {"x": 1}}, "reasoning_effort"),
-        ({"skills": []}, {"skills": ["/skills/sql"]}, "skills"),
-        ({"max_timeout_sec": None}, {"max_timeout_sec": 60.0}, "max_timeout_sec"),
+        (
+            {"agent": {"kwargs": {"reasoning_effort": "low", "x": 1}}},
+            {"agent": {"kwargs": {"x": 1}}},
+            "reasoning_effort",
+        ),
+        ({"agent": {"skills": []}}, {"agent": {"skills": ["/skills/sql"]}}, "skills"),
+        ({"agent": {}}, {"agent": {"max_timeout_sec": 60.0}}, "max_timeout_sec"),
+        ({"agent": {}}, {"agent": {"env": {"MAX_THINKING_TOKENS": "0"}}}, "env"),
+        ({"agent": {}}, {"agent": {"load_trajectory": "a.jsonl"}}, "load_trajectory"),
+        ({"timeout_multiplier": 1.0}, {"timeout_multiplier": 8.0}, "timeout_multiplier"),
+        ({}, {"agent_timeout_multiplier": 8.0}, "timeout_multiplier"),
+        ({}, {"extra_instructions": ["Check your work twice."]}, "extra_instructions"),
+        (
+            {"environment": {"type": "docker", "override_memory_mb": None}},
+            {"environment": {"type": "docker", "override_memory_mb": 64000}},
+            "environment.override_memory_mb",
+        ),
     ],
 )
 def test_two_settings_of_one_agent_are_not_trials_of_one_harness(tmp_path, setting, other, named):
     for folder, config in (("one", setting), ("two", other)):
-        trial(tmp_path / folder, "a", 1, config={"agent": {"name": "codex", **config}})
+        trial(tmp_path / folder, "a", 1, config=config)
     for name in (None, "codex"):  # one name for both hides them too
         with pytest.raises(ValueError, match=rf"'codex'.*\({named}\)"):
             from_harbor(tmp_path, harness=name)
@@ -151,6 +166,8 @@ def test_two_settings_of_one_agent_are_not_trials_of_one_harness(tmp_path, setti
 def test_the_endpoint_of_the_model_is_held_fixed_and_the_concurrency_is_free(tmp_path):
     for i, url in enumerate((None, None, "http://localhost")):
         config = {"agent": {"name": "codex", "base_url": url, "n_concurrent": i}}
+        if i:  # an older version of Harbor did not write these
+            config |= {"timeout_multiplier": 1.0, "environment": {"type": "docker", "delete": True}}
         trial(tmp_path / str(i), "a", 1, config=config)
     with pytest.raises(ValueError, match=r"held fixed \(base_url\)"):
         from_harbor(tmp_path)
@@ -174,6 +191,22 @@ def test_a_result_that_harbor_did_not_finish_is_named(tmp_path):
         file.write_text(text)
         with pytest.raises(ValueError, match=r"a__1/result.json"):
             from_harbor(tmp_path)
+
+
+def test_a_file_that_the_agent_left_is_not_a_trial(tmp_path):
+    trial(tmp_path, "a", 1)
+    (tmp_path / "a__1" / "artifacts").mkdir()
+    for text in ("42", "", '{"task_name": "mine"}'):
+        (tmp_path / "a__1" / "artifacts" / "result.json").write_text(text)
+        assert [e.task_id for e in from_harbor(tmp_path)[1]] == ["a"]
+
+
+def test_a_trial_that_was_graded_again_is_not_a_second_trial(tmp_path):
+    trial(tmp_path / "first", "a", 1, reward=0.0, id="7f3a")
+    trial(tmp_path / "again", "a", 1, id="91bc", config={"source_trial": {"trial_id": "7f3a"}})
+    with pytest.raises(ValueError, match=r"the same run as .*again.a__1.result.json"):
+        from_harbor(tmp_path)
+    assert [e.state_ok for e in from_harbor(tmp_path / "again")[1]] == [True]
 
 
 def test_a_task_that_changed_between_trials_is_refused(tmp_path):
@@ -240,6 +273,7 @@ def log(
     header = {
         "version": 2,
         "status": "success",
+        "results": changes.pop("results", None),
         "eval": {**spec, **changes},
         "plan": {"steps": steps},
     }
@@ -336,13 +370,68 @@ def test_the_settings_of_the_model_are_held_fixed_and_those_of_the_solver_are_th
         from_inspect(tmp_path / "solvers", harness="new")
 
 
+@pytest.mark.parametrize(
+    "setting, other, named",
+    [
+        ({"config": {"message_limit": 10}}, {"config": {"message_limit": 100}}, "message_limit"),
+        ({"task_args": {"style": "short"}}, {"task_args": {"style": "long"}}, "task_args"),
+        ({}, {"config": {"approval": {"approvers": [{"name": "human"}]}}}, "approval"),
+    ],
+)
+def test_a_task_has_the_same_limits_and_arguments_in_every_trial(tmp_path, setting, other, named):
+    log(tmp_path / "x", "a.json", [sample("a", 1)], **setting)
+    log(tmp_path / "x", "b.json", [sample("a", 1)], **other)
+    with pytest.raises(ValueError, match=rf"'react'.*\({named}\)"):
+        from_inspect(tmp_path / "x")
+    # Two tasks may have limits and arguments of their own.
+    log(tmp_path / "y", "a.json", [sample("a", 1)], **setting)
+    log(tmp_path / "y", "b.json", [sample("b", 1)], **other)
+    log(tmp_path / "y", "c.json", [sample("a", 1)], task="swe", **other)
+    assert len(from_inspect(tmp_path / "y")[1]) == 3
+
+
+def test_logging_and_concurrency_may_differ_between_trials(tmp_path):
+    log(tmp_path, "a.json", [sample("a", 1)], config={"epochs": 1, "max_samples": 4})
+    log(tmp_path, "b.json", [sample("a", 1)], config={"epochs": 1, "log_images": False})
+    assert [e.trial for e in from_inspect(tmp_path)[1]] == [0, 1]
+
+
+@pytest.mark.parametrize("name", ["model_args", "model_roles"])
+def test_the_arguments_and_the_helpers_of_the_model_are_held_fixed(tmp_path, name):
+    log(tmp_path, "a.json", [sample("a", 1)], **{name: {"critic": "small"}})
+    assert from_inspect(tmp_path)[2] == {"model": "m", name: {"critic": "small"}}
+    log(tmp_path, "b.json", [sample("a", 1)], **{name: {"critic": "large"}})
+    with pytest.raises(ValueError, match=rf"held fixed \({name}\)"):
+        from_inspect(tmp_path)
+
+
+def test_runs_of_two_commits_are_named_because_the_solver_may_have_changed(tmp_path, recwarn):
+    log(tmp_path, "a.json", [sample("a", 1)], revision={"commit": "158cf06"})
+    assert from_inspect(tmp_path) and not recwarn
+    log(tmp_path, "b.json", [sample("a", 1)], revision={"commit": "9ab12cd"})
+    with pytest.warns(UserWarning, match=r"'react'.*158cf06, 9ab12cd.*harness="):
+        assert len(from_inspect(tmp_path)[1]) == 2
+
+
+def test_a_log_and_a_copy_with_other_scores_are_refused(tmp_path):
+    first = {"task_id": "first", "created": "2026-12-01T10:00:00+00:00"}
+    log(tmp_path, "x.json", [sample("a", 1, "I"), sample("b", 1)], **first)
+    log(tmp_path, "x-copy.eval", [sample("a", 1, "I"), sample("b", 1)], **first)
+    assert [e.state_ok for e in from_inspect(tmp_path)[1]] == [False, True]
+    log(tmp_path, "x-scored.json", [sample("a", 1, "C"), sample("b", 1)], **first)
+    with pytest.raises(ValueError, match=r"x-scored.json.*'a' has another score in .*x-copy.eval"):
+        from_inspect(tmp_path)
+
+
 def test_an_inspect_error_is_an_infrastructure_error_and_a_limit_is_a_status(tmp_path):
     failed = sample("a", 1, error={"message": "connection reset"}, scores=None)
     cut = sample("b", 1, "I", limit={"type": "message", "limit": 30})
-    log(tmp_path, "one.json", [failed, cut])
-    a, b = from_inspect(tmp_path)[1]
+    void = sample("c", 1, invalidation={"author": "me", "reason": "the search was down"})
+    log(tmp_path, "one.json", [failed, cut, void])
+    a, b, c = from_inspect(tmp_path)[1]
     assert a.infra_error and a.error == "connection reset" and a.state_ok is None
     assert not b.infra_error and b.status == "message limit" and b.state_ok is False
+    assert c.infra_error and c.error == "the search was down" and c.state_ok is None
 
 
 def test_an_inspect_harness_is_its_solver_or_the_steps_of_its_plan(tmp_path):
@@ -361,6 +450,24 @@ def test_several_scorers_need_a_choice(tmp_path):
     assert from_inspect(tmp_path, score="quality", passing=0.5)[1][0].state_ok is True
     with pytest.raises(ValueError, match="'parts' is not one number"):
         from_inspect(tmp_path, score="parts")
+
+
+def test_a_score_is_read_as_inspect_reads_it_and_a_missing_one_is_undecided(tmp_path):
+    values = {"yes": True, "False": False, "1.0": True, "0.4": False, True: True, "N": False}
+    values |= {float("nan"): None}
+    samples = [sample(i, 1, value) for i, value in enumerate(values)]
+    scored = {"scores": [{"name": "match", "scorer": "match"}]}
+    log(tmp_path, "one.json", [*samples, sample("none", 1, scores={})], results=scored)
+    _, episodes, _ = from_inspect(tmp_path)
+    assert [e.state_ok for e in episodes] == [*values.values(), None]
+    assert not any(e.infra_error for e in episodes)
+
+
+def test_trials_that_different_scorers_graded_are_refused(tmp_path):
+    log(tmp_path, "a.json", [sample("a", 1)])
+    log(tmp_path, "b.json", [sample("a", 1, scores={"includes": {"value": "C"}})])
+    with pytest.raises(ValueError, match=r"'react'.*\(score\)"):
+        from_inspect(tmp_path)
 
 
 def test_message_ids_do_not_change_the_task(tmp_path):
@@ -382,6 +489,16 @@ def test_an_unfinished_inspect_log_is_named(tmp_path):
     (tmp_path / "half.eval").unlink()
     (tmp_path / "half.json").write_text('{"eval": ')
     with pytest.raises(ValueError, match=r"half.json"):
+        from_inspect(tmp_path)
+
+
+def test_a_log_that_python_cannot_decompress_says_what_to_do(tmp_path):
+    log(tmp_path, "one.eval", [sample("a", 1)])
+    data = (tmp_path / "one.eval").read_bytes()
+    for start in (rb"PK\x03\x04.{4}", rb"PK\x01\x02.{6}"):  # the two places of the method
+        data = re.sub(rb"(" + start + rb")\x08\x00", b"\\g<1>\x63\x00", data, flags=re.S)
+    (tmp_path / "one.eval").write_bytes(data)
+    with pytest.raises(ValueError, match=r"one.eval.*inspect log convert --to json --output-dir"):
         from_inspect(tmp_path)
 
 

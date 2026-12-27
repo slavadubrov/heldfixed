@@ -1,6 +1,7 @@
 import random
 from itertools import product
 from math import comb
+from time import perf_counter
 
 import pytest
 from helpers import grades_for
@@ -25,6 +26,13 @@ def test_more_runs_help_less_than_more_tasks():
 def test_the_two_questions_have_the_same_answer():
     n = tasks_needed(0.1, trials=5)
     assert smallest_difference(n, trials=5) <= 0.1 < smallest_difference(n - 1, trials=5)
+
+
+def test_a_plan_for_a_small_difference_is_quick():
+    started = perf_counter()
+    # The exact sums give 10300 tasks after 13 seconds.
+    assert tasks_needed(0.02, trials=1, rerun=0.5) == pytest.approx(10300, rel=0.002)
+    assert perf_counter() - started < 3
 
 
 def adopted(n, gain, loss, level=0.95):

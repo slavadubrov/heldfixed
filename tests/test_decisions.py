@@ -62,6 +62,71 @@ def test_a_candidate_that_clears_the_bar_replaces_a_base_that_misses_it():
     assert c.reasons == ["the base misses the bar: latency_p95 = 30, needs <= 10"]
 
 
+def refunds(broken, harness):
+    """40 tasks that forbid a refund, with 3 runs each. The first tasks break the rule in as
+    many runs as ``broken`` says; the candidate fails the same runs in another way."""
+    uc = UseCase(
+        "u",
+        [task(never("refund"), state(), id=f"t{i}") for i in range(40)],
+        gates={"violations": ("<=", 0)},
+    )
+    runs = [(i, k, k < n) for i, n in enumerate([*broken, *[0] * 40][:40]) for k in range(3)]
+    return uc, uc.grade(
+        Episode(
+            f"t{i}",
+            harness,
+            k,
+            actions=[REFUND] if bad and harness == "base" else [],
+            state_ok=not bad or harness == "base",
+        )
+        for i, k, bad in runs
+    )
+
+
+@pytest.mark.parametrize(
+    "broken, decision",
+    # A violation in one run of four tasks goes to the base by chance in 1 of 16 cases.
+    [([1], "inconclusive"), ([1] * 4, "inconclusive"), ([1] * 5, "adopt"), ([3], "adopt")],
+)
+def test_a_gate_that_the_base_misses_by_chance_does_not_replace_it(broken, decision):
+    uc, base = refunds(broken, "base")
+    c = compare(uc, base, refunds(broken, "cand")[1])
+    assert c.diff == 0 and c.decision == decision
+    chance = "" if decision == "adopt" else "; the difference may be chance"
+    below = f"the base misses the bar: violations = {sum(broken)}, needs <= 0{chance}"
+    assert c.reasons[-1 if chance else 0] == below
+
+
+def test_a_base_just_below_the_bar_is_not_replaced_by_an_equal_harness():
+    # 95 and 97 of 120 runs pass; the bar of 0.8 lies between the two.
+    def runs(flaky):
+        return {**always(28), **{f"f{i}": [i < flaky, i < flaky - 12, False] for i in range(12)}}
+
+    uc, base, cand = pair(runs(11), runs(13), gates={"success": (">=", 0.8)})
+    c = compare(uc, base, cand)
+    assert summarize(base)["success"] < 0.8 < summarize(cand)["success"]
+    assert c.decision == "inconclusive" and "needs >= 0.8" in c.reasons[-1]
+
+
+@pytest.mark.parametrize("metric", ["infra_errors", "unknown_cost"])
+def test_a_gate_on_the_quality_of_the_runs_never_replaces_the_base(metric):
+    uc, base, cand = pair(always(12), always(12), gates={metric: ("<=", 0)}, infra="drop")
+    for g in base[::3]:
+        g.episode.cost_usd = None
+        g.dropped = g.episode.infra_error = metric == "infra_errors"
+    c = compare(uc, base, cand)
+    assert c.decision == "inconclusive" and metric in c.reasons[-1]
+
+
+def test_a_success_that_may_be_lower_is_named_when_the_base_misses_the_bar():
+    uc, base, cand = slow_base(always(8), {f"t{i}": [i > 1] * 3 for i in range(8)})
+    c = compare(uc, base, cand)
+    assert c.decision == "adopt"
+    assert c.reasons[1] == "success may be lower: -0.637 to +0.137"
+    uc.margin = 0.7
+    assert len(compare(uc, base, cand).reasons) == 1
+
+
 def test_a_guardrail_that_may_break_is_named_when_the_base_misses_the_bar():
     uc, base, cand = slow_base(always(10), always(10))
     for i, g in enumerate(cand):
@@ -146,6 +211,51 @@ def test_a_task_that_lost_every_run_is_left_out_and_named():
     cand = uc.grade([g.episode for g in cand])
     c = compare(uc, base, cand)
     assert c.left_out == ["t0"] and c.tasks == 7 and c.decision == "adopt"
+
+
+def outage(grades, uc, broken):
+    """The same grades after the provider broke the first ``broken`` runs."""
+    for g in sorted(grades, key=lambda g: g.episode.trial)[:broken]:
+        g.episode.infra_error, g.episode.error = True, "503"
+    return uc.grade([g.episode for g in grades])
+
+
+@pytest.mark.parametrize("side", ["base", "cand"])
+def test_runs_that_the_provider_broke_do_not_decide(side):
+    uc, base, cand = pair(always(40), always(40))
+    sides = {"base": base, "cand": cand}
+    sides[side] = outage(sides[side], uc, 12)
+    c = compare(uc, sides["base"], sides["cand"])
+    assert c.decision == "inconclusive"
+    first = {"base": "adopt", "cand": "reject"}[side]
+    assert c.reasons == [
+        f"{first} only because broken runs count as failed ({12 * (side == 'base')} of base,"
+        f" {12 * (side == 'cand')} of cand); run them again with resume=True"
+    ]
+    # The base is lost altogether, or the gain is there without the broken runs too.
+    lost = compare(uc, outage(base, uc, 120), cand)
+    assert lost.decision == "inconclusive"
+    uc, base, cand = pair(always(40, False), always(40))
+    c = compare(uc, outage(base, uc, 12), cand)
+    assert c.decision == "adopt" and c.reasons[0].startswith("success is higher")
+
+
+def test_violations_are_a_share_of_the_runs_that_count():
+    # 2 of the base's 20 usable runs break the rule, and 3 of the candidate's 40.
+    uc = UseCase("u", [task(never("refund"), id=f"t{i}") for i in range(10)], infra="drop")
+
+    def runs(harness, usable, broken, violations):
+        good = [Episode(f"t{i}", harness, k, actions=[]) for k in range(usable) for i in range(10)]
+        for e in good[:violations]:
+            e.actions = [REFUND]
+        ks = range(usable, usable + broken)
+        lost = [Episode(f"t{i}", harness, k, infra_error=True) for k in ks for i in range(10)]
+        return uc.grade(good + lost)
+
+    assert compare(uc, runs("base", 2, 2, 2), runs("cand", 4, 0, 3)).decision == "inconclusive"
+    c = compare(uc, runs("base", 4, 0, 3), runs("cand", 2, 2, 3))
+    assert c.decision == "reject"
+    assert c.reasons == ["more critical violations: 3 of 20 runs, against 3 of 40"]
 
 
 def test_two_versions_of_one_harness_keep_both_summaries():
@@ -276,7 +386,11 @@ def test_a_cheaper_harness_needs_enough_tasks_to_rule_out_the_margin():
 
 def test_without_a_margin_no_result_makes_a_harness_cheaper_and_no_worse():
     c = compare(*pair(always(100), always(100), costs=(0.01, 0.001)))
-    assert c.decision == "inconclusive" and "the margin is 0;" in c.reasons[0]
+    assert c.decision == "inconclusive"
+    assert c.reasons == [
+        "cheaper per task (-0.00900 to -0.00900), but with a margin of 0 a lower cost alone is"
+        " not enough; keep the base"
+    ]
 
 
 def test_one_lost_run_is_weaker_evidence_than_none():

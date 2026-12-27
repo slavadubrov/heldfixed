@@ -16,7 +16,18 @@ from math import sqrt
 from os import cpu_count
 from typing import Any
 
-from heldfixed import Episode, Grade, Task, UseCase, compare, corrected_mean, state
+from heldfixed import (
+    Action,
+    Episode,
+    Grade,
+    Task,
+    UseCase,
+    compare,
+    corrected_mean,
+    never,
+    state,
+)
+from heldfixed.decisions import gate_failures
 from heldfixed.plan import smallest_margin, tasks_needed
 from heldfixed.stats import Interval, mean_interval
 
@@ -85,6 +96,35 @@ def decisions(n: int, runs: int, gain: float, step: bool) -> tuple[float, float]
         c = compare(uc, grades(rng, uc, before, runs), grades(rng, uc, after, runs), step=step)
         out[c.decision] += 1
     return out["adopt"] / SIMULATIONS, out["reject"] / SIMULATIONS
+
+
+def near_a_gate(gate: str, n: int) -> tuple[str, ...]:
+    """Two equal harnesses, 3 runs per task, and a gate that both miss by chance. How often
+    does only the base miss it, and how often is the candidate adopted?"""
+    rng, uc, alone, adopted = random.Random(5), usecase(n), 0, 0
+    uc.gates = {gate: {"violations": ("<=", 0), "success": (">=", 0.662)}[gate]}
+    uc.tasks = [Task(t.id, t.input, (state(), never("refund"))) for t in uc.tasks]
+    refunds = 0.005 if gate == "violations" else 0.0
+    for _ in range(SIMULATIONS):
+        chances = usual(rng, n)  # 0.662 is their average
+        sides = [
+            uc.grade(
+                Episode(
+                    t.id,
+                    trial=k,
+                    state_ok=rng.random() < p,
+                    actions=[Action("refund")] * (rng.random() < refunds),
+                )
+                for t, p in zip(uc.tasks, chances, strict=True)
+                for k in range(3)
+            )
+            for _ in range(2)
+        ]
+        c = compare(uc, *sides)
+        base, candidate = (gate_failures(s, uc.gates) for s in c.summaries.values())
+        alone += bool(base) and not candidate
+        adopted += c.decision == "adopt"
+    return f"{alone / SIMULATIONS:.0%}", f"{adopted / SIMULATIONS:.1%}"
 
 
 def wrongly_no_worse(margin: float, n: int) -> tuple[str, ...]:
@@ -156,6 +196,14 @@ def main() -> None:
         ]
         release = {(n, k): go(decisions, n, k, 0.0, False) for n in sizes for k in trials}
         step = {(n, k): go(decisions, n, k, 0.0, True) for n in sizes for k in trials[1:]}
+        gates = [
+            (text, n, go(near_a_gate, gate, n))
+            for text, gate in (
+                ("no violations; 0.5% of all runs have one", "violations"),
+                ("success of at least the true rate", "success"),
+            )
+            for n in sizes
+        ]
         planned = {(d, k): tasks_needed(d, k) for d in (0.1, 0.15, 0.2) for k in trials}
         gains = {(d, k): go(decisions, n, k, d, False) for (d, k), n in planned.items()}
         losses = [
@@ -171,6 +219,11 @@ def main() -> None:
             "Two equal harnesses: how often a release adopts the candidate",
             ["Tasks", *runs],
             ([n, *(f"{release[n, k].result()[0]:.1%}" for k in trials)] for n in sizes),
+        )
+        show(
+            "Two equal harnesses near a gate: how often a release adopts the candidate",
+            ["Gate", "Tasks", "Only the base misses the gate", "Adopted"],
+            ((text, n, *f.result()) for text, n, f in gates),
         )
         show(
             "A real gain: how often it is adopted, with the tasks that plan asks for",
