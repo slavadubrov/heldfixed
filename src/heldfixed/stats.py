@@ -11,12 +11,12 @@ from collections import defaultdict
 from collections.abc import Callable, Hashable, Sequence
 from fractions import Fraction
 from functools import lru_cache
-from math import atan, ceil, comb, cos, erfc, isfinite, pi, sin, sqrt
+from math import atan, ceil, comb, cos, erfc, isfinite, lcm, pi, sin, sqrt
 from statistics import NormalDist
 
 Interval = tuple[float, float]
 ZERO = 1e-12  # a difference smaller than this is roundoff and counts as no change
-EXACT = 50  # the most changed tasks for which wilcoxon_test counts every sign assignment
+EXACT_BITS = 10**8  # the memory sign_flip_test may use before it approximates
 
 
 def _t_inside(t: float, df: int) -> float:
@@ -139,38 +139,31 @@ def percentile(values: Sequence[float], p: float) -> float | None:
     return sorted(values)[max(0, ceil(Fraction(str(p)) * len(values) / 100) - 1)]
 
 
-def signed_ranks(diffs: Sequence[float]) -> tuple[int, int, float]:
-    """Twice the positive and twice the negative rank sum of the Wilcoxon signed-rank test,
-    and its two-sided p-value. Zero differences are dropped and ties share a rank. The
-    p-value is exact for up to EXACT changed tasks and a normal approximation above."""
-    d = sorted((x for x in diffs if abs(x) >= ZERO), key=abs)
-    ranks = [0] * len(d)  # doubled average ranks, so ties stay integers
-    i = 0
-    while i < len(d):
-        j = i
-        while j + 1 < len(d) and abs(d[j + 1]) - abs(d[i]) < ZERO:
-            j += 1
-        ranks[i : j + 1] = [i + j + 2] * (j + 1 - i)
-        i = j + 1
-    total = sum(ranks)
-    pos = sum(r for r, x in zip(ranks, d, strict=True) if x > 0)
-    far = abs(2 * pos - total)
-    if not d:
-        return 0, 0, 1.0
-    if len(d) > EXACT:
-        return pos, total - pos, erfc(far / sqrt(2 * sum(r * r for r in ranks)))
-    counts = [1] + [0] * total  # counts[w]: sign assignments whose positive sum is w
-    for r in ranks:
-        for w in range(total, r - 1, -1):
-            counts[w] += counts[w - r]
-    extreme = sum(c for w, c in enumerate(counts) if abs(2 * w - total) >= far)
-    return pos, total - pos, extreme / 2 ** len(d)
+def sign_flip_test(diffs: Sequence[float]) -> float:
+    """The two-sided p-value of the permutation test on paired differences (Fisher, 1935).
 
-
-def wilcoxon_test(diffs: Sequence[float]) -> float:
-    """The two-sided p-value of the Wilcoxon signed-rank test on paired differences: how
-    often random signs put the rank sum at least as far from its mean."""
-    return signed_ranks(diffs)[2]
+    If the two harnesses are equally good, each difference could as well have had the other
+    sign. The p-value is the share of sign assignments whose sum is at least as far from
+    zero. Unlike a rank test it asks about the mean, as the interval does, so a gain on a
+    few tasks is not hidden by noise on the others."""
+    exact = [Fraction(x).limit_denominator(10_000) for x in diffs if abs(x) >= ZERO]
+    scale = lcm(*(x.denominator for x in exact))
+    sizes = [int(abs(x) * scale) for x in exact]
+    total, seen = sum(sizes), abs(int(sum(exact) * scale))
+    if not seen:
+        return 1.0
+    width = len(sizes) + 1
+    if width * total > EXACT_BITS:
+        return erfc(seen / sqrt(2 * sum(x * x for x in sizes)))
+    # One integer holds how many sign assignments reach each positive sum: the count for sum
+    # s is its digit s in base 2**width. Adding a task shifts a copy by the task's size.
+    counts = 1
+    for x in sizes:
+        counts += counts << (x * width)
+    # The tail starts at the smallest positive sum that is as far out as the observed one.
+    # A number is congruent to the sum of its digits modulo the base minus one.
+    tail = (counts >> ((total + seen) // 2 * width)) % ((1 << width) - 1)
+    return min(1.0, 2 * tail / 2 ** len(sizes))
 
 
 def permutation_test(

@@ -38,7 +38,7 @@ from heldfixed.stats import (
     mean_interval,
     mean_test,
     permutation_test,
-    signed_ranks,
+    sign_flip_test,
 )
 from heldfixed.usecase import UseCase
 
@@ -47,7 +47,7 @@ Verdict = tuple[str, list[str]]  # adopt, reject or inconclusive, and the reason
 OPS = {">=": operator.ge, "<=": operator.le}
 # Compared in every comparison, beside success and the use case's metrics and guardrails.
 COMPARED = ("cost_per_task", "latency_p50", "latency_p95", "calls_per_task", "tokens_per_task")
-# With five units that all improve, the Wilcoxon test cannot go below p = 0.06; six reach 0.03.
+# With five units that all improve, a sign-flip test cannot go below p = 0.06; six reach 0.03.
 MIN_UNITS = 6
 
 
@@ -128,7 +128,7 @@ def compare(
     if not 0 < level < 1:
         raise ValueError("level must be between 0 and 1")
     usecase.validate()
-    _check_sides(base, candidate)
+    check_sides(base, candidate)
     if objective != "success":
         if not step:
             raise ValueError("an objective other than success needs step=True")
@@ -162,7 +162,7 @@ def compare(
     return c
 
 
-def _check_sides(*sides: Sequence[Grade]) -> None:
+def check_sides(*sides: Sequence[Grade]) -> None:
     for grades in sides:
         if len({g.episode.harness for g in grades}) != 1:
             raise ValueError("each side holds the grades of one harness; split with by_harness()")
@@ -202,11 +202,12 @@ class _Pairs:
         return [self.unit[t] for t in tasks]
 
     def per_unit(self, values: Mapping[str, float]) -> list[float]:
-        """The mean difference of each cluster, for the tests that need independent values."""
-        groups: dict[str, list[float]] = defaultdict(list)
+        """The difference of each cluster, summed over its tasks: the independent values a
+        sign-flip test needs. Their total is the one behind the mean over tasks."""
+        sums: dict[str, float] = defaultdict(float)
         for t, x in values.items():
-            groups[self.unit[t]].append(x)
-        return [statistics.fmean(xs) for xs in groups.values()]
+            sums[self.unit[t]] += x
+        return list(sums.values())
 
     def delta(
         self, name: str, custom: Mapping[str, Metric], level: float, seed: int
@@ -301,13 +302,13 @@ def _release(c: Comparison, pairs: _Pairs, margin: float) -> Verdict:
     lo, hi = c.ci
     d = pairs.values("success")
     if lo > 0:
-        up, down, p = signed_ranks(pairs.per_unit(d))
-        if up > down and p <= 1 - c.level:
+        p = sign_flip_test(pairs.per_unit(d))
+        if p <= 1 - c.level:
             return "adopt", [f"success is higher: {lo:+.3f} to {hi:+.3f}"]
         return "inconclusive", [
-            f"success is higher on average ({lo:+.3f} to {hi:+.3f}), but the Wilcoxon"
-            f" signed-rank test does not support the gain: {len(c.better)} better,"
-            f" {len(c.worse)} worse, p = {p:.3f}; keep the base"
+            f"success is higher on average ({lo:+.3f} to {hi:+.3f}), but too few tasks changed"
+            f" to rule out chance: {_count(len(c.better), 'task')} better, {len(c.worse)} worse,"
+            f" p = {p:.3f}; keep the base"
         ]
     cost = c.deltas["cost_per_task"]
     if cost is None or cost[1][1] >= 0:
@@ -406,12 +407,12 @@ def rank(
     Every pair is compared on the tasks both ran. With five harnesses there are ten pairs,
     and one in twenty differs by chance, so the p-values are adjusted for the number of
     pairs. The best place of a harness is one plus the number of harnesses that beat it.
-    For success and pass^k, a pair differs when the t-test and the Wilcoxon signed-rank
-    test both say so, as in compare()."""
+    For success and pass^k, a pair differs when the t-test and the sign-flip test both say
+    so, as in compare()."""
     usecase.validate()
     if metric not in MEANS:
         raise ValueError(f"rank on one of {', '.join(MEANS)}, not {metric!r}")
-    _check_sides(*grades.values())
+    check_sides(*grades.values())
     values: dict[str, tuple[float, Interval | None]] = {}
     for name, gs in grades.items():
         runs = [g for g in gs if not g.dropped]
@@ -449,9 +450,8 @@ def _pair_test(pairs: _Pairs, metric: str) -> tuple[float, float]:
     if len(set(pairs.units(d))) < MIN_UNITS:
         return 0.0, 1.0
     gain, p = statistics.fmean(d.values()), mean_test(list(d.values()), pairs.units(d))
-    if metric not in PER_RUN:
-        up, down, ranks_p = signed_ranks(pairs.per_unit(d))
-        p = max(p, ranks_p) if (up - down) * gain > 0 else 1.0
+    if metric not in PER_RUN:  # few distinct values, so the t-test alone is too quick
+        p = max(p, sign_flip_test(pairs.per_unit(d)))
     return gain, p
 
 

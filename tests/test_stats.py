@@ -14,8 +14,8 @@ from heldfixed.stats import (
     mean_test,
     percentile,
     permutation_test,
+    sign_flip_test,
     t_quantile,
-    wilcoxon_test,
     wilson,
 )
 
@@ -95,45 +95,45 @@ def test_percentiles_are_nearest_rank_without_roundoff():
             percentile(values, p)
 
 
-def test_wilcoxon_matches_hand_computed_values():
-    assert wilcoxon_test([1.0] * 6) == 2 / 64 == 0.03125
-    assert wilcoxon_test([1 / 3] * 5 + [0.0] * 20) == 0.0625
-    assert wilcoxon_test([1.0] * 4) == 0.125
-    # The loss has rank 1; only sums <= 1 or >= 27 are as far from the mean of 14.
-    assert wilcoxon_test([1.0] * 6 + [-1 / 3]) == 4 / 128 == 0.03125
-    assert wilcoxon_test([1.0] * 6 + [-1.0] * 2) == 0.2890625  # all tied: a sign test
-    assert wilcoxon_test([-1.0] * 6 + [1 / 3]) == wilcoxon_test([1.0] * 6 + [-1 / 3])
-    assert wilcoxon_test([0.0, 1e-13, -1e-13]) == wilcoxon_test([]) == 1.0
-    assert wilcoxon_test([2 / 3 - 1 / 3, 1 / 3, -1 / 3]) == 1.0  # roundoff still ties
+def test_sign_flips_match_hand_computed_values():
+    assert sign_flip_test([1.0] * 6) == 2 / 64 == 0.03125
+    assert sign_flip_test([1 / 3] * 5 + [0.0] * 20) == 0.0625
+    assert sign_flip_test([1.0] * 4) == 0.125
+    # The small loss may take either sign, so only the six large gains count: 4 of 128.
+    assert sign_flip_test([1.0] * 6 + [-1 / 3]) == 4 / 128
+    assert sign_flip_test([1.0] * 6 + [-1.0] * 2) == 0.2890625
+    assert sign_flip_test([-1.0] * 6 + [1 / 3]) == sign_flip_test([1.0] * 6 + [-1 / 3])
+    assert sign_flip_test([0.0, 1e-13, -1e-13]) == sign_flip_test([]) == 1.0
+    assert sign_flip_test([2 / 3 - 1 / 3, 1 / 3, -1 / 3]) == 1.0  # roundoff still ties
 
 
-def test_wilcoxon_matches_every_sign_assignment():
+def test_sign_flips_match_every_sign_assignment():
     rng = random.Random(3)
-    for _ in range(20):
-        d = [rng.choice([-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1]) for _ in range(rng.randint(1, 9))]
-        nz = sorted((x for x in d if x), key=abs)
-        rank = {
-            a: statistics.fmean(i + 1 for i, x in enumerate(nz) if abs(x) == a)
-            for a in map(abs, nz)
-        }
-        ranks = [rank[abs(x)] for x in nz]
-        mean, obs = sum(ranks) / 2, sum(r for r, x in zip(ranks, nz, strict=True) if x > 0)
+    for _ in range(30):
+        d = [rng.choice([-1, -2 / 3, -0.4, 0, 0.1, 1 / 3, 1]) for _ in range(rng.randint(1, 9))]
         sums = [
-            sum(r for r, s in zip(ranks, signs, strict=True) if s)
-            for signs in product([0, 1], repeat=len(nz))
+            abs(sum(s * x for s, x in zip(signs, d, strict=True)))
+            for signs in product([-1, 1], repeat=len(d))
         ]
-        expected = (
-            statistics.fmean(abs(w - mean) >= abs(obs - mean) - 1e-9 for w in sums) if nz else 1.0
-        )
-        assert isclose(wilcoxon_test(d), expected)
+        expected = statistics.fmean(x >= abs(sum(d)) - 1e-9 for x in sums)
+        assert isclose(sign_flip_test(d), expected)
 
 
-def test_wilcoxon_is_continuous_where_it_switches_to_the_normal_approximation():
+def test_the_size_of_a_change_counts_in_a_sign_flip():
+    # Eight tasks go from never to always passing; the noise of ten runs moves sixty more.
+    noise = [0.1, -0.1] * 30
+    assert sign_flip_test([1.0] * 8 + noise) < 0.02
+    assert sign_flip_test(noise) == 1.0
+
+
+def test_sign_flips_are_continuous_where_the_normal_approximation_starts(monkeypatch):
     rng = random.Random(9)
-    d = [rng.gauss(0.3, 1) for _ in range(51)]
-    exact, approximate = wilcoxon_test(d[:50]), wilcoxon_test(d)
-    assert 0 < approximate < 1 and abs(exact - approximate) < 0.05
-    assert wilcoxon_test([1.0] * 2000) < 1e-12  # thousands of tasks stay fast
+    d = [round(rng.gauss(0.1, 1), 2) for _ in range(150)]
+    exact = sign_flip_test(d)
+    monkeypatch.setattr("heldfixed.stats.EXACT_BITS", 0)
+    assert 0.01 < exact < 0.99 and abs(sign_flip_test(d) - exact) < 0.005
+    monkeypatch.undo()
+    assert sign_flip_test([0.1, -0.1, 1.0] * 1000) < 1e-12  # thousands of tasks stay fast
 
 
 def test_the_run_permutation_test_matches_hand_computed_values():

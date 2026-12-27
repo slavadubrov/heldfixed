@@ -155,21 +155,34 @@ def test_higher_success_on_four_tasks_is_not_enough_to_adopt():
     c = compare(*pair(base, {f"t{i}": [True, i < 4, False] for i in range(36)}))
     assert c.ci[0] > 0 and (len(c.better), len(c.worse)) == (4, 0)
     assert c.decision == "inconclusive"
-    assert "Wilcoxon" in c.reasons[0] and "4 better, 0 worse, p = 0.125" in c.reasons[0]
+    assert "4 tasks better, 0 worse, p = 0.125" in c.reasons[0]
     six = compare(*pair(base, {f"t{i}": [True, i < 6, False] for i in range(36)}))
     assert six.decision == "adopt"
 
 
-def test_rank_sums_must_favor_the_candidate():
-    # Six large gains raise the mean, but eighteen tasks each lose one pass. Ranked by
-    # size, the eighteen small losses still sum to more than the six gains.
+def test_a_few_large_gains_outweigh_many_small_losses():
+    # Six tasks go from never to always passing and eighteen lose one run of twenty. The
+    # mean rises by 0.21, and the size of a change counts, not only its direction.
     base = {f"t{i}": [i < 18] + [False] * 19 for i in range(24)}
     cand = {f"t{i}": [i >= 18] * 20 for i in range(24)}
     c = compare(*pair(base, cand))
-    assert c.ci[0] > 0 and c.decision == "inconclusive"
-    assert "6 better, 18 worse" in c.reasons[0]
-    # A step counts runs: 120 more passed runs against 18 fewer, and no task is broken.
+    assert c.decision == "adopt" and (len(c.better), len(c.worse)) == (6, 18)
     assert compare(*pair(base, cand), step=True).decision == "adopt"
+
+
+def test_more_runs_do_not_hide_a_gain_on_a_few_tasks():
+    # Ten of eighty tasks are fixed. With ten runs, noise also moves half of the others.
+    def runs(seed, fixed):
+        rng = random.Random(seed)
+        return {
+            f"t{i}": [fixed] * 10 if i < 10 else [rng.random() < 0.95 for _ in range(10)]
+            for i in range(80)
+        }
+
+    decisions = [
+        compare(*pair(runs(seed, False), runs(seed + 100, True))).decision for seed in range(5)
+    ]
+    assert decisions == ["adopt"] * 5
 
 
 def test_a_higher_level_widens_the_interval_and_can_withhold_an_adoption():

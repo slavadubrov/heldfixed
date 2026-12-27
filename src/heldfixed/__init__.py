@@ -23,6 +23,7 @@ from heldfixed.core import (
     says,
     state,
 )
+from heldfixed.lint import Finding, lint
 from heldfixed.metrics import (
     by_harness,
     by_tag,
@@ -42,6 +43,7 @@ __all__ = [
     "Check",
     "Comparison",
     "Episode",
+    "Finding",
     "Grade",
     "Rank",
     "Task",
@@ -60,6 +62,7 @@ __all__ = [
     "grade",
     "judge",
     "judged",
+    "lint",
     "load",
     "load_runs",
     "never",
