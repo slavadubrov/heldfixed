@@ -12,6 +12,7 @@ import json
 import os
 import statistics
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from importlib.metadata import version
 from io import TextIOWrapper
@@ -34,18 +35,24 @@ Runs = dict[str, list[Grade]]
 
 
 def main(argv: list[str] | None = None) -> int:
-    if isinstance(sys.stdout, TextIOWrapper):  # a pipe on Windows has another encoding
-        sys.stdout.reconfigure(encoding="utf-8")
     args = _parser().parse_args(argv)
+    return execute("heldfixed", lambda: args.command(args))
+
+
+def execute(program: str, command: Callable[[], int]) -> int:
+    """Run a command and return its exit code. The output is UTF-8, a mistake in the input is
+    one line, and a reader that stops early is no error. heldfixed-loop uses this too."""
+    if isinstance(sys.stdout, TextIOWrapper):  # a pipe on Windows has another encoding
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
-        code = args.command(args)
+        code = command()
         sys.stdout.flush()
         return code
     except BrokenPipeError:  # the reader has seen enough, as `head` has after ten lines
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return FAILED
     except (OSError, ValueError) as exc:  # a bad file or mismatched runs: one line, no trace
-        raise SystemExit(f"heldfixed: {exc}") from None
+        raise SystemExit(f"{program}: {exc}") from None
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -115,23 +122,25 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _usecase(ref: str) -> UseCase:
+def load_object[T](ref: str, kind: type[T], default: str) -> T:
+    """The object that ``module:NAME`` names. ``default`` is the name when there is none."""
     module, _, name = ref.partition(":")
     if not all(part.isidentifier() for part in module.split(".")):
-        raise ValueError(f"--usecase {ref}: write module:NAME, such as my_tasks:USECASE")
-    if os.getcwd() not in sys.path:  # a use case next to the runs, as a script would see it
+        raise ValueError(f"{ref}: write module:NAME, such as my_tasks:{default}")
+    if os.getcwd() not in sys.path:  # a module next to the runs, as a script would see it
         sys.path.insert(0, os.getcwd())
     try:
-        found = getattr(importlib.import_module(module), name or "USECASE")
+        found = getattr(importlib.import_module(module), name or default)
     except (ImportError, AttributeError) as exc:
-        raise ValueError(f"--usecase {ref}: {exc}") from None
-    if not isinstance(found, UseCase):
-        raise ValueError(f"--usecase {ref} is not a UseCase")
+        raise ValueError(f"{ref}: {exc}") from None
+    if not isinstance(found, kind):
+        raise ValueError(f"{ref} is not a {kind.__name__}")
     return found
 
 
 def _load(args: argparse.Namespace) -> tuple[UseCase, Runs]:
-    usecase = _usecase(args.usecase) if args.usecase else saved_usecase(args.runs[0])
+    ref = args.usecase
+    usecase = load_object(ref, UseCase, "USECASE") if ref else saved_usecase(args.runs[0])
     if args.margin is not None:
         usecase = replace(usecase, margin=args.margin)
     if args.infra:

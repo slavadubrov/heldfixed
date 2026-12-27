@@ -170,21 +170,34 @@ def compare(
         left_out=sorted(by_task(base).keys() - set(pairs.tasks)),
     )
     c.decision, c.reasons = _decide(usecase, c, pairs, step, objective)
-    broken = [sum(g.episode.infra_error and not g.dropped for g in gs) for gs in (base, candidate)]
-    if any(broken) and c.decision != "inconclusive":
-        # A run that the provider broke says nothing about a harness.
-        whole = {"step": step, "objective": objective, "level": level, "seed": seed}
-        try:
-            other = compare(usecase, _whole_runs(base), _whole_runs(candidate), **whole).decision
-        except ValueError:  # no task has a whole run of both harnesses
-            other = "inconclusive"
-        if other != c.decision:
-            c.reasons = [
-                f"{c.decision} only because broken runs count as failed ({broken[0]} of"
-                f" {names[0]}, {broken[1]} of {names[1]}); run them again with resume=True"
-            ]
-            c.decision = "inconclusive"
+    question = {"step": step, "objective": objective, "level": level, "seed": seed}
+    if why := _broken_runs_decide(usecase, c, base, candidate, question):
+        c.decision, c.reasons = "inconclusive", [why]
     return c
+
+
+def _broken_runs_decide(
+    usecase: UseCase,
+    c: Comparison,
+    base: Sequence[Grade],
+    candidate: Sequence[Grade],
+    question: Mapping[str, Any],
+) -> str | None:
+    """Why a decision does not hold: it changes when the runs that the provider broke are left
+    out. Such a run says nothing about a harness. None when the decision holds."""
+    broken = [sum(g.episode.infra_error and not g.dropped for g in gs) for gs in (base, candidate)]
+    if not any(broken) or c.decision == "inconclusive":
+        return None
+    try:
+        other = compare(usecase, _whole_runs(base), _whole_runs(candidate), **question).decision
+    except ValueError:  # no task has a whole run of both harnesses
+        other = "inconclusive"
+    if other == c.decision:
+        return None
+    return (
+        f"{c.decision} only because broken runs count as failed ({broken[0]} of {c.base},"
+        f" {broken[1]} of {c.candidate}); run them again with resume=True"
+    )
 
 
 def _whole_runs(grades: Sequence[Grade]) -> list[Grade]:
@@ -354,21 +367,29 @@ def _guardrails(
     return broken, unsure
 
 
+def _more_successful(c: Comparison, pairs: _Pairs) -> tuple[bool, str]:
+    """Whether success is higher on tasks like these by more than chance, and the reason."""
+    lo, hi = c.ci
+    if lo <= 0:
+        return False, (
+            f"success difference {lo:+.3f} to {hi:+.3f} does not establish a benefit; keep the base"
+        )
+    p = sign_flip_test(pairs.per_unit(pairs.values("success")))
+    if _significant(p, c.level):
+        return True, f"success is higher: {lo:+.3f} to {hi:+.3f}"
+    return False, (
+        f"success is higher on average ({lo:+.3f} to {hi:+.3f}), but too few tasks changed"
+        f" to rule out chance: {_count(len(c.better), 'task')} better, {len(c.worse)} worse,"
+        f" p = {p:.3f}; keep the base"
+    )
+
+
 def _release(c: Comparison, pairs: _Pairs, objective: str, margin: float) -> Verdict:
     """Adopt a candidate that is more successful, or cheaper and no worse. Another objective
     takes the place of the cost."""
-    lo, hi = c.ci
-    d = pairs.values("success")
-    why = f"success difference {lo:+.3f} to {hi:+.3f} does not establish a benefit; keep the base"
-    if lo > 0:
-        p = sign_flip_test(pairs.per_unit(d))
-        if _significant(p, c.level):
-            return "adopt", [f"success is higher: {lo:+.3f} to {hi:+.3f}"]
-        why = (
-            f"success is higher on average ({lo:+.3f} to {hi:+.3f}), but too few tasks changed"
-            f" to rule out chance: {_count(len(c.better), 'task')} better, {len(c.worse)} worse,"
-            f" p = {p:.3f}; keep the base"
-        )
+    higher, why = _more_successful(c, pairs)
+    if higher:
+        return "adopt", [why]
     name = "cost_per_task" if objective == "success" else objective
     delta = c.deltas[name]
     if delta is None or delta[1][1] >= 0:
@@ -377,6 +398,7 @@ def _release(c: Comparison, pairs: _Pairs, objective: str, margin: float) -> Ver
     lower = "cheaper per task" if name == "cost_per_task" else f"{name} is lower"
     lower += " ({} to {})".format(*(_num(name, x) for x in delta[1]))
     # "No worse" needs a bound on a loss that these tasks may not have shown.
+    d = pairs.values("success")
     bound = mean_interval(
         list(d.values()), level=c.level, clusters=pairs.units(d), bounds=(-1.0, 1.0)
     )
@@ -389,7 +411,7 @@ def _release(c: Comparison, pairs: _Pairs, objective: str, margin: float) -> Ver
             else "with a margin of 0 that alone is not enough"
         )
         only = f"{lower}, but {only}; keep the base"
-        return "inconclusive", [why, only] if lo > 0 else [only]
+        return "inconclusive", [why, only] if c.ci[0] > 0 else [only]
     return "adopt", [
         f"{lower}, and a success loss above {loss:.3f} is ruled out; the margin is {margin:g}"
     ]

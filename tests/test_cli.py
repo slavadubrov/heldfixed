@@ -113,10 +113,12 @@ def test_the_output_is_utf_8_wherever_it_goes(runs, monkeypatch):
     monkeypatch.setattr(sys, "stdout", out)
     uc = UseCase("u", [task(says("да"))])
     monkeypatch.setitem(sys.modules, "russian_usecase", SimpleNamespace(USECASE=uc))
-    monkeypatch.setattr("heldfixed.cli.load_runs", lambda *a: {"h": uc.grade([Episode("t", "h")])})
+    grades = uc.grade([Episode("t", "h", reply="half \ud83d of an emoji")])  # a model wrote it
+    monkeypatch.setattr("heldfixed.cli.load_runs", lambda *a: {"h": grades})
     main(["digest", runs, "--usecase", "russian_usecase"])
     out.flush()
-    assert "да" in out.buffer.getvalue().decode()
+    printed = out.buffer.getvalue().decode()
+    assert "да" in printed and "half \\ud83d of an emoji" in printed
 
 
 def test_rank_lists_the_places(runs, capsys):
