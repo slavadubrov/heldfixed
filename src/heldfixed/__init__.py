@@ -23,6 +23,7 @@ from heldfixed.core import (
     says,
     state,
 )
+from heldfixed.judges import agreement, corrected_mean
 from heldfixed.lint import Finding, lint
 from heldfixed.metrics import (
     by_harness,
@@ -48,12 +49,14 @@ __all__ = [
     "Rank",
     "Task",
     "UseCase",
+    "agreement",
     "at_most",
     "before",
     "by_harness",
     "by_tag",
     "comparable",
     "compare",
+    "corrected_mean",
     "did",
     "ended",
     "failures",
