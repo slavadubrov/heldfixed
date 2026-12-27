@@ -135,13 +135,14 @@ def _results(grades: Sequence[Grade]) -> Iterator[Finding]:
 
 
 def _harness(name: str, grades: list[Grade]) -> Iterator[Finding]:
-    lost = sum(g.episode.infra_error for g in grades)
-    if lost > LOST * len(grades):
+    lost = [g.episode for g in grades if g.episode.infra_error]
+    if len(lost) > LOST * len(grades):
         yield Finding(
             "infra-errors",
             "warning",
-            f"harness {name!r} lost {lost} of {len(grades)} runs to infrastructure errors; run"
-            " them again with resume=True",
+            f"harness {name!r} lost {len(lost)} of {len(grades)} runs to infrastructure errors,"
+            f" such as {lost[0].error!r}; if the provider broke them, run them again with"
+            " resume=True",
         )
     repeated = [
         [_behaviour(g.episode) for g in gs]

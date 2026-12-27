@@ -196,7 +196,8 @@ def _broken_runs_decide(
         return None
     return (
         f"{c.decision} only because broken runs count as failed ({broken[0]} of {c.base},"
-        f" {broken[1]} of {c.candidate}); run them again with resume=True"
+        f" {broken[1]} of {c.candidate}); if the provider broke them, run them again with"
+        " resume=True"
     )
 
 

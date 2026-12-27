@@ -174,6 +174,10 @@ the missing ones and those with an infrastructure error. It never repeats a run 
 its checks. You can also ask for more trials this way. Do not resume a run that another
 process still writes.
 
+An exception counts as an infrastructure error, so a harness that raises now and then runs again
+until it does not, and its crashes disappear from its success. Return them as `error`, as above.
+`manifest.json` says how many runs of each harness were repeated.
+
 A custom check or a judge can change without a change of its name. Then change
 `UseCase.version`, or old and new runs look comparable.
 

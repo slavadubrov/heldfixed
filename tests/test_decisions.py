@@ -237,7 +237,8 @@ def test_runs_that_the_provider_broke_do_not_decide(side):
     first = {"base": "adopt", "cand": "reject"}[side]
     assert c.reasons == [
         f"{first} only because broken runs count as failed ({12 * (side == 'base')} of base,"
-        f" {12 * (side == 'cand')} of cand); run them again with resume=True"
+        f" {12 * (side == 'cand')} of cand); if the provider broke them, run them again with"
+        " resume=True"
     ]
     # The base is lost altogether, or the gain is there without the broken runs too.
     lost = compare(uc, outage(base, uc, 120), cand)

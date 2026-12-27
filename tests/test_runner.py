@@ -25,7 +25,7 @@ from heldfixed import (
     says,
     state,
 )
-from heldfixed.runner import comparable, fingerprint, load, save
+from heldfixed.runner import RAISED, comparable, fingerprint, load, read_manifest, save
 
 FROZEN = {"model": "m"}
 
@@ -194,6 +194,21 @@ def test_a_function_that_raises_loses_only_the_task_that_raised():
     assert [e.task_id for e in eps if e.infra_error] == ["t1"]
 
 
+@pytest.mark.parametrize("yields", [True, False])
+def test_a_harness_that_calls_sys_exit_loses_one_task_and_not_the_evaluation(yields):
+    def reply(t):
+        if t.id == "t1":
+            sys.exit("no reply")
+        return Episode(t.id, state_ok=True)
+
+    def adapter(tasks, trial):
+        return map(reply, tasks) if yields else [reply(t) for t in tasks]
+
+    with pytest.warns(UserWarning, match="SystemExit"):
+        eps = run(cases(3), {"h": adapter}, trials=1, frozen=FROZEN)
+    assert [e.error for e in eps] == [None, RAISED + "SystemExit('no reply')", None]
+
+
 def test_an_impossible_or_unsaveable_episode_stops_the_run_at_once(tmp_path):
     calls = []
 
@@ -316,6 +331,8 @@ def test_resuming_runs_infrastructure_errors_again_but_never_failures(tmp_path):
     assert seen == ["t1"] and [e.state_ok for e in eps] == [False, True]
     run(cases(2), {"h": healthy}, trials=1, frozen=FROZEN, out=tmp_path, resume=True)
     assert seen == ["t1"]  # a finished run costs nothing to open again
+    # The episode that broke is gone, so the manifest says that there was one.
+    assert [r["repeated"] for r in read_manifest(tmp_path)["resumed"]] == [{"h": 1}, {}]
 
 
 def test_resuming_can_add_trials_but_not_change_the_evaluation(tmp_path):

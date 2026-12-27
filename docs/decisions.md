@@ -34,7 +34,7 @@ not the harness, so rule 5 ignores them.
   `calls_per_task` and `tokens_per_task` work too.
 - A run that the provider or the runner broke counts as failed, or is left out with
   `infra="drop"`. When a harness is adopted or rejected only because broken runs count as failed,
-  the result is inconclusive. Run them again with `resume=True`.
+  the result is inconclusive. If the provider broke them, run them again with `resume=True`.
 - Inconclusive means: keep the base. The reasons say what was missing.
 
 `level` replaces 95% and 0.05 in every rule: `level=0.99` uses 99% intervals and p ≤ 0.01. The

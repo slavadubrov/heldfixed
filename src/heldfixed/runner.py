@@ -30,6 +30,7 @@ Adapter = Callable[[list[Task], int], Iterable[Episode]]
 Key = tuple[str, int, str]  # harness, trial, task id
 
 EPISODES, MANIFEST = "episodes.jsonl", "manifest.json"
+RAISED = "adapter raised "  # how the error of a run begins when its adapter raised
 EVALUATOR = f"heldfixed {version('heldfixed')}"
 
 
@@ -141,13 +142,14 @@ def _open(folder: Path, manifest: dict[str, Any], resume: bool) -> dict[Key, Epi
         if old["trials"] > manifest["trials"]:
             raise ValueError(f"{folder} holds a run of {old['trials']} trials; ask for as many")
         manifest |= {key: old[key] for key in ("harnesses", "started")}
-        manifest["resumed"] = [*old.get("resumed", []), _now()]
-        text = json.dumps(manifest, indent=2) + "\n"
         path = folder / EPISODES
         whole = path.read_text(encoding="utf-8") if path.exists() else ""
         # A line without its end is a write that the interruption cut.
         kept = _parse(whole[: whole.rfind("\n") + 1], path)
         done = {_key(e): e for e in kept if not e.infra_error}
+        repeated = Counter(e.harness for e in kept if e.infra_error)
+        manifest["resumed"] = [*old.get("resumed", []), {"at": _now(), "repeated": repeated}]
+        text = json.dumps(manifest, indent=2) + "\n"
     elif (folder / EPISODES).exists():
         raise ValueError(f"{folder} holds episodes and no manifest; choose another folder")
     folder.mkdir(parents=True, exist_ok=True)
@@ -162,18 +164,19 @@ def _observe(
     """One clean episode per task. A task without one is recorded as an infrastructure
     error, not dropped. When a generator raises, that is its first unfinished task, and the
     others run one at a time: a task that always raises must not stop the ones behind it. A
-    function that raises has returned nothing, so there every task runs alone."""
+    function that raises has returned nothing, so there every task runs alone. sys.exit() in a
+    harness ends that harness, not the evaluation."""
     waiting, error, unclear = {t.id: t for t in tasks}, "", False
     results: Any
     try:
         results = adapter(deepcopy(tasks), trial)
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         results, unclear = [exc], len(tasks) > 1
     if not isinstance(results, Iterable):
         raise TypeError(f"harness {name!r} returned {results!r}, not its episodes")
     for e in _and_error(results):
-        if isinstance(e, Exception):
-            error = f"adapter raised {e!r}"[:300]
+        if isinstance(e, BaseException):
+            error = f"{RAISED}{e!r}"[:300]
             break
         if not isinstance(e, Episode):
             raise TypeError(f"harness {name!r} returned {e!r}, not an Episode")
@@ -203,7 +206,7 @@ def _and_error(results: Iterable[Any]) -> Iterator[Any]:
     """The results, and last the exception that stopped them."""
     try:
         yield from results
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         yield exc
 
 

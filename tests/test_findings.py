@@ -169,9 +169,9 @@ def test_many_infrastructure_errors_are_named():
     uc, _ = grades_for({f"t{i}": [True] for i in range(10)})
     runs = episodes({f"t{i}": [True, True] for i in range(10)})
     for e in runs[:2]:
-        e.infra_error = True
+        e.infra_error, e.error = True, "HTTP 503"
     f = rules(lint(uc, runs))["infra-errors"]
-    assert "2 of 20" in f.message
+    assert "2 of 20" in f.message and "HTTP 503" in f.message
     runs[1].infra_error = False
     assert "infra-errors" not in rules(lint(uc, runs))  # 5% or less
 
