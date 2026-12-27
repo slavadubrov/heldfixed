@@ -3,18 +3,8 @@ from math import isclose
 import pytest
 from helpers import grades_for, task
 
-from heldfixed import (
-    Episode,
-    UseCase,
-    by_harness,
-    by_tag,
-    failures,
-    pareto,
-    pass_at_k,
-    pass_hat_k,
-    state,
-    summarize,
-)
+from heldfixed import Episode, UseCase, by_harness, state, summarize
+from heldfixed.metrics import by_tag, failures, pareto, pass_at_k, pass_hat_k
 
 
 def test_pass_hat_k_and_pass_at_k_use_the_unbiased_estimators():

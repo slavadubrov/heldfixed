@@ -3,8 +3,9 @@ import zipfile
 
 import pytest
 
-from heldfixed import compare, load_runs, save_run, saved_usecase
+from heldfixed import compare, load_runs, save_run
 from heldfixed.importers import from_harbor, from_inspect
+from heldfixed.runner import saved_usecase
 
 # -- Harbor ---------------------------------------------------------------------------------
 

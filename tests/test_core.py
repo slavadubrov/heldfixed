@@ -10,7 +10,6 @@ from heldfixed import (
     before,
     did,
     ended,
-    grade,
     judge,
     judged,
     never,
@@ -20,6 +19,7 @@ from heldfixed import (
     says,
     state,
 )
+from heldfixed.core import grade
 
 
 def passes(check, *actions):

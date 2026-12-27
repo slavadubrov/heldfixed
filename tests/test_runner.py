@@ -10,20 +10,17 @@ from heldfixed import (
     Task,
     UseCase,
     at_most,
-    comparable,
     did,
     ended,
-    fingerprint,
     judged,
-    load,
     load_runs,
     never,
     never_says,
     run,
-    save,
     says,
     state,
 )
+from heldfixed.runner import comparable, fingerprint, load, save
 
 FROZEN = {"model": "m"}
 

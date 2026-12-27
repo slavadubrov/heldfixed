@@ -5,18 +5,8 @@ from itertools import combinations
 import pytest
 from helpers import REFUND, grades_for, task
 
-from heldfixed import (
-    Action,
-    Episode,
-    UseCase,
-    compare,
-    did,
-    gate_failures,
-    never,
-    rank,
-    state,
-    summarize,
-)
+from heldfixed import Action, Episode, UseCase, compare, did, never, rank, state, summarize
+from heldfixed.compare import gate_failures
 
 ZERO3, ALL3 = [False] * 3, [True] * 3
 

@@ -141,10 +141,12 @@ def _lint(args: argparse.Namespace) -> int:
     found = lint(usecase, [g.episode for gs in runs.values() for g in gs], frozen)
     if args.json:
         _print_json([asdict(f) for f in found])
-    for f in found if not args.json else ():
-        print(f"{f.level} {f.rule}: {f.message}" + (f": {', '.join(f.tasks)}" if f.tasks else ""))
-    if not found and not args.json:
+    elif not found:
         print("No findings.")
+    else:
+        for f in found:
+            tasks = f": {', '.join(f.tasks)}" if f.tasks else ""
+            print(f"{f.level} {f.rule}: {f.message}{tasks}")
     return FAILED if any(f.level == "error" for f in found) else 0
 
 
@@ -210,8 +212,9 @@ def _summarize(args: argparse.Namespace) -> int:
         print(table(sums))
         if args.by_tag:
             print("\n" + tag_table(runs))
-        lines = [f"{name} misses the bar: {'; '.join(why)}" for name, why in missed.items() if why]
-        print("\n" + "\n".join(lines) if lines else "", end="\n" if lines else "")
+        for name, why in missed.items():
+            if why:
+                print(f"\n{name} misses the bar: {'; '.join(why)}")
     return REJECT if args.gate and any(missed.values()) else 0
 
 
