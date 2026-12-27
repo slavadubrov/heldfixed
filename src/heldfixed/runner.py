@@ -19,7 +19,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from heldfixed.core import Episode, Grade, Task
+from heldfixed.core import Episode, Grade, Task, state
 from heldfixed.metrics import by_harness
 from heldfixed.usecase import UseCase
 
@@ -29,6 +29,7 @@ Adapter = Callable[[list[Task], int], Iterable[Episode]]
 Key = tuple[str, int, str]  # harness, trial, task id
 
 EPISODES, MANIFEST = "episodes.jsonl", "manifest.json"
+EVALUATOR = f"heldfixed {version('heldfixed')}"
 
 
 def fingerprint(tasks: Iterable[Task]) -> str:
@@ -73,15 +74,11 @@ def run(
     if not tasks:
         raise ValueError(f"no tasks in split {split!r}")
     names = list(harnesses)
-    manifest: dict[str, Any] = {
-        "usecase": usecase.name,
-        "usecase_version": usecase.version,
-        "fingerprint": fingerprint(tasks),
-        "split": split,
-        "frozen": dict(frozen),
+    manifest = {
+        **_held_fixed(usecase, split, frozen),
         "harnesses": names,
         "trials": trials,
-        "evaluator": f"heldfixed {version('heldfixed')}",
+        "evaluator": EVALUATOR,
         "started": _now(),
     }
     done: dict[Key, Episode] = {}
@@ -186,6 +183,70 @@ def _clean(e: Episode, name: str, trial: int) -> Episode:
         raise
 
 
+def save_run(
+    usecase: UseCase,
+    episodes: Iterable[Episode],
+    frozen: Mapping[str, Any],
+    out: Path | str,
+    *,
+    split: str = "dev",
+) -> None:
+    """Save runs that something other than run() made, so that load_runs() accepts them.
+    ``frozen`` is what those runs held fixed: at least the model."""
+    folder = Path(out)
+    if (folder / MANIFEST).exists() or (folder / EPISODES).exists():
+        raise ValueError(f"{folder} already holds a run; choose another folder")
+    clean = [_clean(e, e.harness, e.trial) for e in episodes]
+    manifest = {
+        **_held_fixed(usecase, split, frozen),
+        "harnesses": list(dict.fromkeys(e.harness for e in clean)),
+        "trials": max((e.trial for e in clean), default=-1) + 1,
+        "evaluator": EVALUATOR,
+        "imported": True,
+        "finished": _now(),
+    }
+    tasks = usecase.split(split)
+    if all([c.name for c in t.checks] == [state().name] for t in tasks):
+        manifest["tasks"] = [
+            {
+                "id": t.id,
+                "input": json.loads(json.dumps(t.input, default=str)),
+                "tags": t.tags,
+                "cluster": t.cluster,
+            }
+            for t in tasks
+        ]
+    comparable(manifest, manifest)  # it names a model
+    folder.mkdir(parents=True, exist_ok=True)
+    save(clean, folder / EPISODES)
+    _replace(folder / MANIFEST, [json.dumps(manifest, indent=2) + "\n"])
+
+
+def saved_usecase(path: Path | str) -> UseCase:
+    """The use case of a saved run whose only check is state(), as an importer makes it.
+    Set its margin, gates and guardrails before you compare."""
+    manifest = read_manifest(path)
+    if "tasks" not in manifest:
+        raise ValueError(f"{path} has checks of its own; load it with the use case that made it")
+    split = manifest["split"]
+    tasks = [
+        Task(t["id"], t["input"], (state(),), split, tuple(t["tags"]), t["cluster"])
+        for t in manifest["tasks"]
+    ]
+    return UseCase(manifest["usecase"], tasks, version=manifest["usecase_version"])
+
+
+def _held_fixed(usecase: UseCase, split: str, frozen: Mapping[str, Any]) -> dict[str, Any]:
+    """The part of a manifest that must be the same in two runs; see comparable()."""
+    return {
+        "usecase": usecase.name,
+        "usecase_version": usecase.version,
+        "fingerprint": fingerprint(usecase.split(split)),
+        "split": split,
+        "frozen": dict(frozen),
+    }
+
+
 def comparable(a: Mapping[str, Any], b: Mapping[str, Any]) -> None:
     """Raise unless two manifests held the same things fixed."""
     for key in ("usecase", "usecase_version", "fingerprint", "split", "frozen"):
@@ -226,15 +287,7 @@ def load_runs(usecase: UseCase, *paths: Path | str) -> dict[str, list[Grade]]:
     for path in map(Path, paths):
         manifest = read_manifest(path)
         split = manifest.get("split", "")
-        tasks = usecase.split(split)
-        now = {
-            "usecase": usecase.name,
-            "usecase_version": usecase.version,
-            "fingerprint": fingerprint(tasks),
-            "split": split,
-            "frozen": manifest.get("frozen"),
-        }
-        comparable(manifest, now)
+        comparable(manifest, _held_fixed(usecase, split, manifest.get("frozen") or {}))
         first = first or manifest
         comparable(first, manifest)
         if not manifest.get("finished"):
@@ -249,7 +302,7 @@ def load_runs(usecase: UseCase, *paths: Path | str) -> dict[str, list[Grade]]:
                     f"harness {name!r} appears in more than one run; give each version its own"
                     " name, such as main and candidate"
                 )
-            _check_complete(name, gs, tasks, manifest)
+            _check_complete(name, gs, usecase.split(split), manifest)
             out[name] = gs
     return out
 
@@ -257,17 +310,18 @@ def load_runs(usecase: UseCase, *paths: Path | str) -> dict[str, list[Grade]]:
 def _check_complete(
     name: str, grades: list[Grade], tasks: Sequence[Task], manifest: Mapping[str, Any]
 ) -> None:
-    """Every task of the split has exactly one episode for every trial. An imported run may
-    have fewer attempts of some tasks, but none twice."""
+    """Every task of the split has exactly one episode for every trial. A run that another
+    tool made may have fewer trials of some tasks."""
     seen = Counter((g.task.id, g.episode.trial) for g in grades)
     if twice := [key for key, n in seen.items() if n > 1]:
         raise ValueError(f"harness {name!r} has task {twice[0][0]!r}, trial {twice[0][1]} twice")
     expected = {(t.id, trial) for t in tasks for trial in range(manifest["trials"])}
     if extra := sorted(seen.keys() - expected):
         raise ValueError(f"harness {name!r} has a task or trial outside the manifest: {extra[0]}")
-    missing = expected - seen.keys()
-    if missing and not manifest.get("imported"):
-        raise ValueError(f"harness {name!r} is missing {len(missing)} task trials")
+    if absent := sorted({t.id for t in tasks} - {t for t, _ in seen}):
+        raise ValueError(f"harness {name!r} has no run of task {absent[0]!r}")
+    if len(seen) < len(expected) and not manifest.get("imported"):
+        raise ValueError(f"harness {name!r} is missing {len(expected) - len(seen)} task trials")
 
 
 def _line(e: Episode) -> str:

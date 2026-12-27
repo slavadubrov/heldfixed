@@ -34,7 +34,16 @@ from heldfixed.metrics import (
     pass_hat_k,
     summarize,
 )
-from heldfixed.runner import comparable, fingerprint, load, load_runs, run, save
+from heldfixed.runner import (
+    comparable,
+    fingerprint,
+    load,
+    load_runs,
+    run,
+    save,
+    save_run,
+    saved_usecase,
+)
 from heldfixed.usecase import UseCase
 
 __version__ = version("heldfixed")
@@ -78,6 +87,8 @@ __all__ = [
     "rank",
     "run",
     "save",
+    "save_run",
+    "saved_usecase",
     "says",
     "state",
     "summarize",
