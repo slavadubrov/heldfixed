@@ -18,6 +18,8 @@ name on PyPI belongs to another project.
 - `heldfixed import` and `heldfixed.importers` read Harbor jobs and Inspect logs.
 - `corrected_mean` corrects a judge with a person's labels. `agreement` has intervals.
 - `UseCase(infra="drop")` leaves infrastructure errors out of the rates.
+- `compare(..., objective="latency_p95")` also works without `step=True`: it adopts a faster harness
+  that is no less successful.
 - Exit codes and `--json` for builds.
 
 ### Changed decisions

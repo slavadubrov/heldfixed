@@ -93,7 +93,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--base", required=True, help="the harness in use")
     c.add_argument("--candidate", required=True, help="the harness that may replace it")
     c.add_argument("--step", action="store_true", help="decide a step of a loop, not a release")
-    c.add_argument("--objective", default="success", help="the metric that a step improves")
+    c.add_argument("--objective", default="success", help="the metric to improve")
     c.add_argument("--level", type=float, default=0.95, help="the confidence level")
     c.add_argument("--json", action="store_true", help="print JSON")
 

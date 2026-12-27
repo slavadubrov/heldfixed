@@ -134,8 +134,8 @@ def compare(
     gate, and be more successful or cheaper and no worse than the margin. ``step=True`` asks
     whether the candidate is a better base for the next change of an improvement loop: a bar
     that the base misses too does not reject it, and repeated runs of these tasks decide,
-    not a claim about new ones. ``objective`` names a lower-is-better metric that a step
-    tries to lower while success holds, such as ``cost_per_task``.
+    not a claim about new ones. ``objective`` names a metric to lower while success holds,
+    such as ``latency_p95``. A release then looks at it in place of the cost.
 
     ``level`` is the confidence level. After comparing K candidates with one base, ``1 -
     0.05 / K`` shows which decisions still hold."""
@@ -144,8 +144,6 @@ def compare(
     check_sides(base, candidate)
     if objective not in ("success", *COMPARED):
         raise ValueError(f"objective {objective!r}: use success or one of {', '.join(COMPARED)}")
-    if objective != "success" and not step:
-        raise ValueError("an objective other than success needs step=True")
     names = (base[0].episode.harness or "base", candidate[0].episode.harness or "candidate")
     if names[0] == names[1]:  # two versions of one harness
         names = (f"{names[0]} (base)", f"{names[1]} (candidate)")
@@ -300,19 +298,20 @@ def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objectiv
     worse, unsure = _guardrails(usecase, c.deltas, objective)
     lo, hi = c.ci
     runs_decide = step and objective == "success"  # the success interval is only reported
-    if hi < -usecase.margin and not runs_decide:
+    if not _holds(hi, ">=", -usecase.margin) and not runs_decide:
         worse.insert(0, f"success is lower: {lo:+.3f} to {hi:+.3f}")
     if worse:
         return "reject", worse + note
     if any(_improves(pairs, c, m, usecase.gates[m][0]) for m in below):
-        loss = [f"success may be lower: {lo:+.3f} to {hi:+.3f}"] if lo < -usecase.margin else []
+        held = _holds(lo, ">=", -usecase.margin)
+        loss = [] if held else [f"success may be lower: {lo:+.3f} to {hi:+.3f}"]
         return "adopt", note + loss + unsure
     if runs_decide:
         decision, reasons = _success_step(c, pairs)
     elif step:
         decision, reasons = _objective_step(c, objective, usecase.margin)
     else:
-        decision, reasons = _release(c, pairs, usecase.margin)
+        decision, reasons = _release(c, pairs, objective, usecase.margin)
     if decision == "adopt" and unsure:
         decision = "inconclusive"
         reasons[0] += ", but a guardrail may break; keep the base"
@@ -355,8 +354,9 @@ def _guardrails(
     return broken, unsure
 
 
-def _release(c: Comparison, pairs: _Pairs, margin: float) -> Verdict:
-    """Adopt a candidate that is more successful, or cheaper and no worse."""
+def _release(c: Comparison, pairs: _Pairs, objective: str, margin: float) -> Verdict:
+    """Adopt a candidate that is more successful, or cheaper and no worse. Another objective
+    takes the place of the cost."""
     lo, hi = c.ci
     d = pairs.values("success")
     why = f"success difference {lo:+.3f} to {hi:+.3f} does not establish a benefit; keep the base"
@@ -369,27 +369,29 @@ def _release(c: Comparison, pairs: _Pairs, margin: float) -> Verdict:
             f" to rule out chance: {_count(len(c.better), 'task')} better, {len(c.worse)} worse,"
             f" p = {p:.3f}; keep the base"
         )
-    cost = c.deltas["cost_per_task"]
-    if cost is None or cost[1][1] >= 0:
-        return "inconclusive", [why]
-    cheaper = "cheaper per task ({} to {})".format(*(_num("cost_per_task", x) for x in cost[1]))
+    name = "cost_per_task" if objective == "success" else objective
+    delta = c.deltas[name]
+    if delta is None or delta[1][1] >= 0:
+        unknown = [f"{name} could not be compared"] if not delta and objective != "success" else []
+        return "inconclusive", [why, *unknown]
+    lower = "cheaper per task" if name == "cost_per_task" else f"{name} is lower"
+    lower += " ({} to {})".format(*(_num(name, x) for x in delta[1]))
     # "No worse" needs a bound on a loss that these tasks may not have shown.
     bound = mean_interval(
         list(d.values()), level=c.level, clusters=pairs.units(d), bounds=(-1.0, 1.0)
     )
     loss = -bound[0] if bound else 1.0
-    if loss > margin:
+    if not _holds(loss, "<=", margin):
         only = (
             f"{c.tasks} tasks cannot rule out a success loss of {loss:.3f}; the margin is"
             f" {margin:g}"
             if margin
-            else "with a margin of 0 a lower cost alone is not enough"
+            else "with a margin of 0 that alone is not enough"
         )
-        only = f"{cheaper}, but {only}; keep the base"
+        only = f"{lower}, but {only}; keep the base"
         return "inconclusive", [why, only] if lo > 0 else [only]
     return "adopt", [
-        f"{cheaper} and no worse: a success loss above {loss:.3f} is ruled out, and the"
-        f" margin is {margin:g}"
+        f"{lower}, and a success loss above {loss:.3f} is ruled out; the margin is {margin:g}"
     ]
 
 
@@ -428,7 +430,7 @@ def _objective_step(c: Comparison, name: str, margin: float) -> Verdict:
     """Adopt a step that lowers ``name`` while success holds on these tasks."""
     lo, hi = c.ci
     held = f"success holds: {lo:+.3f} to {hi:+.3f}, no lower than -{margin:g}"
-    if lo < -margin:
+    if not _holds(lo, ">=", -margin):
         if c.worse:
             return "inconclusive", [
                 f"success may be lower by more than {margin:g}: {lo:+.3f} to {hi:+.3f}; keep the"

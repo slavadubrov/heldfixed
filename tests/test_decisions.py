@@ -165,6 +165,13 @@ def test_roundoff_does_not_decide():
     assert compare(uc, base, cand, step=True, level=0.9).decision == "adopt"
 
 
+def test_a_loss_of_exactly_the_margin_is_not_past_it():
+    for k in range(1, 10):  # 0.7 - 1.0 is less than -0.3 in Python
+        runs = {f"t{i}": [n >= k for n in range(10)] for i in range(8)}
+        c = compare(*pair(always(8, runs=10), runs, margin=k / 10))
+        assert c.decision == "inconclusive", (k, c.reasons)
+
+
 def test_a_guardrail_that_is_met_exactly_holds():
     uc, base, cand = pair(always(8), always(8), costs=(0.7, 0.9))
     uc.guardrails = {"cost_per_task": ("<=", 0.2)}
@@ -388,8 +395,8 @@ def test_without_a_margin_no_result_makes_a_harness_cheaper_and_no_worse():
     c = compare(*pair(always(100), always(100), costs=(0.01, 0.001)))
     assert c.decision == "inconclusive"
     assert c.reasons == [
-        "cheaper per task (-0.00900 to -0.00900), but with a margin of 0 a lower cost alone is"
-        " not enough; keep the base"
+        "cheaper per task (-0.00900 to -0.00900), but with a margin of 0 that alone is not"
+        " enough; keep the base"
     ]
 
 
@@ -631,12 +638,34 @@ def test_a_guardrail_on_the_objective_only_rejects():
     assert cost_step((uc, base, cand)).decision == "reject"
 
 
-def test_an_objective_is_a_lower_is_better_metric_and_needs_a_step():
+def test_an_objective_is_a_lower_is_better_metric():
     for name in ("speed", "violations", "cost_per_success"):
-        with pytest.raises(ValueError, match="objective"):
-            compare(*cheaper(), step=True, objective=name)
-    with pytest.raises(ValueError, match="step=True"):
-        compare(*cheaper(), objective="cost_per_task")
+        for step in (False, True):
+            with pytest.raises(ValueError, match="objective"):
+                compare(*cheaper(), step=step, objective=name)
+
+
+def test_a_release_with_an_objective_adopts_a_lower_value_and_no_loss_above_the_margin():
+    uc, base, cand = pair(always(40), always(40), margin=0.1)
+    for g in cand:
+        g.episode.latency_s = 0.5  # the base takes 1.0
+    assert compare(uc, base, cand).decision == "inconclusive"  # it is not cheaper
+    c = compare(uc, base, cand, objective="latency_p95")
+    assert c.decision == "adopt"
+    assert c.reasons == [
+        "latency_p95 is lower (-0.50 to -0.50), and a success loss above 0.069 is ruled out; the"
+        " margin is 0.1"
+    ]
+    uc.margin = 0.05
+    c = compare(uc, base, cand, objective="latency_p95")
+    assert c.decision == "inconclusive" and "cannot rule out a success loss" in c.reasons[0]
+    uc.margin = 0.1
+    cand[0].episode.latency_s = None
+    c = compare(uc, base, cand, objective="latency_p95")
+    assert c.decision == "inconclusive" and "latency_p95 could not be compared" in c.reasons
+    # More success is a benefit whatever the objective is.
+    better = pair(always(12, ok=False), always(12))
+    assert compare(*better, objective="latency_p95").decision == "adopt"
 
 
 # -- noise: how often one harness beats itself ----------------------------------------------

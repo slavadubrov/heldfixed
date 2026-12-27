@@ -231,14 +231,17 @@ print(ranking(rank(USECASE, grades)))  # for three or more harnesses
 number of pairs. Its places are ranges: "1 to 3" means that the runs do not separate the
 first three.
 
+A harness that is not more successful can still be adopted because it is cheaper, when the use
+case has a `margin`. `compare(..., objective="latency_p95")` asks whether it is faster instead.
+
 After you compare K candidates with one base, repeat the comparisons with
 `level=1 - 0.05 / K` to see which decisions still hold.
 
 An improvement loop asks another question at every change: is this harness a better start for
 the next change? `compare(..., step=True)` answers it. It judges these tasks only, so it needs
 fewer of them, and it does not reject a candidate for a gate that the base misses too.
-`objective="cost_per_task"` asks for a lower cost while success holds. Decide the release at
-the end with the normal rule, on tasks that the loop has not used.
+With `objective="cost_per_task"` a step must lower the cost while success holds. Decide the
+release at the end without `step`, on tasks that the loop has not used.
 
 ## Use a judge
 

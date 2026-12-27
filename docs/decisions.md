@@ -30,6 +30,8 @@ not the harness, so rule 5 ignores them.
   cost of any of its runs is unknown. For the base an unknown metric shows nothing, so rule 5
   needs a measured value.
 - Rule 7 needs a `margin` above 0. With the default of 0 a lower cost alone is never enough.
+- `objective="latency_p95"` puts that metric in the place of the cost in rule 7. `latency_p50`,
+  `calls_per_task` and `tokens_per_task` work too.
 - A run that the provider or the runner broke counts as failed, or is left out with
   `infra="drop"`. When a harness is adopted or rejected only because broken runs count as failed,
   the result is inconclusive. Run them again with `resume=True`.
@@ -51,11 +53,10 @@ of these tasks then decide:
 - Adopt if the candidate passes more runs, and a one-sided permutation test gives p ≤ 0.05. It
   counts how often swapping the two harnesses at random within each task gives as many passes.
 
-With `objective="cost_per_task"`, a step is adopted when the whole interval of the cost lies
-below 0 and success holds. `latency_p50`, `latency_p95`, `calls_per_task` and `tokens_per_task`
-work the same way. Success holds when its interval does not reach below minus the margin, or when
-no task is worse. In this mode a success interval that lies below minus the margin rejects the
-step, as in rule 4.
+With `objective="cost_per_task"`, or another metric of rule 7, a step is adopted when the whole
+interval of that metric lies below 0 and success holds. Success holds when its interval does not
+reach below minus the margin, or when no task is worse. In this mode a success interval that lies
+below minus the margin rejects the step, as in rule 4.
 
 A step says nothing about new tasks. Decide the release with the normal rule.
 
