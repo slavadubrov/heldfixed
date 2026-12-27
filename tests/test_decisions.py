@@ -1,12 +1,11 @@
 import random
-import sys
 from itertools import combinations
 
 import pytest
 from helpers import REFUND, grades_for, task
 
 from heldfixed import Action, Episode, UseCase, compare, did, never, rank, state, summarize
-from heldfixed.compare import gate_failures
+from heldfixed.decisions import gate_failures
 
 ZERO3, ALL3 = [False] * 3, [True] * 3
 
@@ -49,16 +48,72 @@ def test_new_violations_reject_even_when_success_rises():
     assert c.reasons == ["more critical violations: 1 of 4 runs, against 0 of 4"]
 
 
-def test_a_candidate_that_clears_the_bar_replaces_a_base_that_misses_it():
-    uc, base, cand = pair(always(5), always(5))
+def slow_base(base, cand):
+    """The base takes 30 seconds, and the bar is 10."""
+    uc, base, cand = pair(base, cand, gates={"latency_p95": ("<=", 10)})
     for g in base:
         g.episode.latency_s = 30.0
-    for g in cand:
-        g.episode.cost_usd = 9.0
-    uc.gates = {"latency_p95": ("<=", 10)}
-    uc.guardrails = {"cost_per_task": ("<=", 1.0)}  # too late to matter
+    return uc, base, cand
+
+
+def test_a_candidate_that_clears_the_bar_replaces_a_base_that_misses_it():
+    c = compare(*slow_base(always(6), always(6)))
+    assert c.decision == "adopt"
+    assert c.reasons == ["the base misses the bar: latency_p95 = 30, needs <= 10"]
+
+
+def test_a_guardrail_that_may_break_is_named_when_the_base_misses_the_bar():
+    uc, base, cand = slow_base(always(10), always(10))
+    for i, g in enumerate(cand):
+        g.episode.cost_usd = 0.9 if i < 15 else 0.001
+    uc.guardrails = {"cost_per_task": ("<=", 0.4)}
     c = compare(uc, base, cand)
-    assert c.decision == "adopt" and c.reasons[0].startswith("the base misses the bar")
+    assert c.decision == "adopt" and "may pass its limit" in c.reasons[1]
+
+
+def test_a_base_that_misses_the_bar_is_not_replaced_by_a_worse_harness():
+    # The candidate is fast enough and fails every task.
+    below = "the base misses the bar: latency_p95 = 30, needs <= 10"
+    c = compare(*slow_base(always(12), always(12, False)))
+    assert c.decision == "reject"
+    assert c.reasons == ["success is lower: -1.000 to -1.000", below]
+    c = compare(*slow_base(always(5), always(5, False)))
+    assert c.decision == "inconclusive" and c.reasons[1] == below
+
+
+@pytest.mark.parametrize("field", ["cost_usd", "latency_s"])
+def test_a_base_whose_metric_is_unknown_does_not_miss_the_bar(field):
+    uc, base, cand = pair(always(12), always(12))
+    uc.gates = {"cost_per_task": ("<=", 1.0), "latency_p95": ("<=", 10)}
+    setattr(base[0].episode, field, None)
+    assert compare(uc, base, cand).decision == "inconclusive"
+
+
+def test_roundoff_does_not_decide():
+    # 24 of 30 runs pass, and the mean over the six tasks is 0.7999999999999999.
+    _, gs = grades_for({f"t{i}": [k < min(4 * i, 5) for k in range(5)] for i in range(6)}, cost=0.1)
+    s = summarize(gs)
+    assert s["success"] < 0.8 and s["cost_per_task"] > 0.1
+    assert gate_failures(s, {"success": (">=", 0.8), "cost_per_task": ("<=", 0.1)}) == []
+    # One pass in one run, against none in nine: p = 0.1. In Python 1 - 0.9 is less than that.
+    uc, base, cand = pair({"t": [False] * 9, **always(6)}, {"t": [True], **always(6)})
+    assert compare(uc, base, cand, step=True, level=0.9).decision == "adopt"
+
+
+def test_a_guardrail_that_is_met_exactly_holds():
+    uc, base, cand = pair(always(8), always(8), costs=(0.7, 0.9))
+    uc.guardrails = {"cost_per_task": ("<=", 0.2)}
+    c = compare(uc, base, cand)
+    assert c.deltas["cost_per_task"][0] > 0.2 and "cost_per_task" not in str(c.reasons)
+
+
+def test_rules_for_cost_do_not_apply_to_a_custom_metric_with_a_similar_name():
+    uc, base, cand = pair(always(8), always(8))
+    uc.metrics = {"cost_estimate_error": lambda grades: 0.25}
+    uc.gates = {"cost_estimate_error": ("<=", 0.3)}
+    base[0].episode.cost_usd = cand[0].episode.cost_usd = None
+    c = compare(uc, base, cand)
+    assert "misses" not in str(c.reasons) and c.decision == "inconclusive"
 
 
 # -- the inputs -----------------------------------------------------------------------------
@@ -121,12 +176,12 @@ def test_a_clear_loss_is_rejected():
 
 def test_fewer_than_six_independent_units_cannot_decide_on_an_interval():
     c = compare(*pair(always(5, False), always(5)))
-    assert c.decision == "inconclusive" and c.reasons[0].startswith("5 tasks are too few")
+    assert c.decision == "inconclusive" and c.reasons[0].startswith("5 tasks cannot support")
     # Twelve tasks from four customers are four observations.
     clusters = {f"t{i}": f"customer {i % 4}" for i in range(12)}
     c = compare(*pair(always(12, False), always(12), clusters=clusters))
     assert c.decision == "inconclusive"
-    assert c.reasons[0].startswith("4 clusters of tasks are too few")
+    assert c.reasons[0].startswith("4 clusters of tasks cannot support")
 
 
 def test_clusters_widen_the_interval_of_a_comparison():
@@ -148,6 +203,26 @@ def test_higher_success_on_four_tasks_is_not_enough_to_adopt():
     assert "4 tasks better, 0 worse, p = 0.125" in c.reasons[0]
     six = compare(*pair(base, {f"t{i}": [True, i < 6, False] for i in range(36)}))
     assert six.decision == "adopt"
+
+
+def test_a_gain_that_may_be_chance_does_not_hide_a_lower_cost():
+    # More gained tasks never make the decision worse. Four are too few for a sign-flip test.
+    for gained in range(8):
+        cand = {f"t{i}": [i < gained] * 3 for i in range(36)}
+        c = compare(*pair(always(36, False), cand, costs=(0.01, 0.001), margin=0.2))
+        assert c.decision == "adopt", (gained, c.reasons)
+    # With too small a margin the reasons name both.
+    cand = {f"t{i}": [i < 4] * 3 for i in range(36)}
+    c = compare(*pair(always(36, False), cand, costs=(0.01, 0.001)))
+    assert c.decision == "inconclusive"
+    assert "too few tasks changed" in c.reasons[0] and c.reasons[1].startswith("cheaper per task")
+
+
+def test_the_interval_of_a_success_difference_stays_inside_its_range():
+    cand = {f"t{i}": [i % 4 != 0] * 3 for i in range(8)}
+    c = compare(*pair(always(8, False), cand))
+    assert c.diff == 0.75 and c.ci[1] == 1.0
+    assert compare(*pair(cand, always(8, False))).ci[0] == -1.0
 
 
 def test_a_few_large_gains_outweigh_many_small_losses():
@@ -314,7 +389,6 @@ def test_a_step_does_not_adopt_a_candidate_only_for_clearing_a_bar_the_base_miss
     for g in base:
         g.episode.latency_s = 3.0
     uc.gates = {"latency_p95": ("<=", 2.0)}
-    assert compare(uc, base, cand).decision == "adopt"  # a release replaces such a base
     c = compare(uc, base, cand, step=True)
     assert c.reasons == [
         "6 tasks fail runs they passed with the base, by more than run noise explains;"
@@ -414,6 +488,13 @@ def test_a_cost_step_holds_success_within_the_margin():
     assert cost_step((uc, base, cand)).decision == "reject"
 
 
+def test_a_cost_step_does_not_refuse_a_gain():
+    # At a margin of 0 a gained run moves the lower end of the interval below 0.
+    c = cost_step(cheaper(([True, True, False], ALL3)))
+    assert c.ci[0] < 0 and c.worse == [] and c.decision == "adopt"
+    assert c.reasons[1] == "success holds: no task is worse"
+
+
 def test_a_cost_step_needs_the_whole_cost_interval_below_zero():
     uc, base, cand = cheaper()
     for i, g in enumerate(cand):
@@ -468,10 +549,9 @@ NOISE = {
 @pytest.mark.parametrize("step", [False, True])
 def test_two_runs_of_one_harness_are_rarely_adopted(setting, step, monkeypatch):
     # The nominal rates are 2.5% for a release and 5% for a step.
-    # The bootstrap takes most of the time and only latency and cost per success use it. The
-    # package exports a function named compare, so the module has to come from sys.modules.
-    for module in ("heldfixed.metrics", "heldfixed.compare"):
-        monkeypatch.setattr(sys.modules[module], "bootstrap", lambda *a, **k: None)
+    # The bootstrap takes most of the time and only latency and cost per success use it.
+    for module in ("metrics", "decisions"):
+        monkeypatch.setattr(f"heldfixed.{module}.bootstrap", lambda *a, **k: None)
     got = [compare(*twice(NOISE[setting], seed), step=step).decision for seed in range(150)]
     assert got.count("adopt") <= (12 if step else 8)
 
@@ -522,6 +602,33 @@ def test_rank_orders_costs_from_the_lowest():
     grades["cheap"][0].episode.cost_usd = None
     with pytest.raises(ValueError, match="unknown for cheap"):
         rank(grades_for(always(10))[0], grades, metric="cost_per_task")
+    with pytest.raises(ValueError, match="no harness"):
+        rank(grades_for(always(10))[0], {})
+
+
+@pytest.mark.parametrize("level", [0, 1, 95, -1])
+def test_a_level_that_is_not_a_share_is_refused(level):
+    uc, gs = grades_for(always(10))
+    with pytest.raises(ValueError, match="level"):
+        rank(uc, {"h": gs}, level=level)
+    with pytest.raises(ValueError, match="level"):
+        compare(uc, gs, gs, level=level)
+
+
+def test_pass_hat_k_uses_one_k_for_all_harnesses():
+    # Both harnesses pass each run with the same chance; one has 2 runs per task, one has 4.
+    half = {f"t{i}": [i % 2 == 0, i % 2 == 0] for i in range(12)}
+    uc, two = grades_for(half, "two", gates={"pass^k": (">=", 0.5)})
+    four = grades_for({t: [*r[:1], True, True, True] for t, r in half.items()}, "four")[1]
+    rows = rank(uc, {"two": two, "four": four}, metric="pass^k")
+    assert {r.harness: (r.metric, r.value) for r in rows} == {
+        "two": ("pass^2", 0.5),
+        "four": ("pass^2", 0.75),
+    }
+    # With k = 4 the candidate would pass 0.5 of its tasks every time, and with k = 2 0.75.
+    c = compare(uc, two, four)
+    assert [s["pass^k"] for s in c.summaries.values()] == [0.5, 0.75]
+    assert [s["k"] for s in c.summaries.values()] == [2, 2]
 
 
 def test_rank_of_identical_harnesses_seldom_finds_a_difference():

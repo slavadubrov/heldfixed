@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import warnings
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, fields
@@ -26,11 +27,13 @@ class Action:
     args: dict[str, Any] = field(default_factory=dict)
 
     def matches(self, name: str, args: dict[str, Any]) -> bool:
-        return self.name == name and all(
-            k in self.args
-            and self.args[k] == v
-            and isinstance(self.args[k], bool) == isinstance(v, bool)
-            for k, v in args.items()
+        if self.name != name:
+            return False
+        # Compared as JSON, the form in which a run is saved: a tuple there is a list.
+        mine, asked = json.loads(json.dumps([self.args, args]))
+        return all(
+            k in mine and mine[k] == v and isinstance(mine[k], bool) == isinstance(v, bool)
+            for k, v in asked.items()
         )
 
 
@@ -43,7 +46,7 @@ class Episode:
     harness: str = ""
     trial: int = 0
     status: str = "completed"  # how the run ended: completed, waiting, error, ...
-    reply: str | None = None  # what the user was told; None when nothing was sent
+    reply: str | None = None  # what the user was told; "" when nothing was sent
     actions: list[Action] | None = None  # in order, from the environment; [] means it did nothing
     state_ok: Verdict = None  # the environment's own check of its final state
     cost_usd: float | None = None
@@ -79,6 +82,8 @@ class Episode:
                 raise ValueError(f"{where}: actions need a name and args ({exc})") from None
         values: dict[str, Any] = {**record, "actions": actions}
         e = cls(**values)
+        if not isinstance(e.models, list | tuple):
+            raise ValueError(f"{where}: models is {e.models!r}, not a list")
         if type(e.trial) is not int or e.trial < 0:
             raise ValueError(f"{where}: trial is {e.trial!r}, not a whole number from 0")
         for name in ("cost_usd", "latency_s", "input_tokens", "output_tokens", "model_calls"):
@@ -117,6 +122,13 @@ class Task:
     # results move together, so every interval counts a cluster as one observation.
     cluster: str = ""
 
+    def __post_init__(self) -> None:
+        if isinstance(self.tags, str):
+            raise ValueError(f"task {self.id!r}: tags is a tuple, such as ({self.tags!r},)")
+
+
+RUN_ERROR = "no run error"  # the check that every task has: the run ended without an error
+
 
 @dataclass
 class Grade:
@@ -138,7 +150,7 @@ def grade(task: Task, e: Episode) -> Grade:
         raise ValueError(f"an episode of task {e.task_id!r} does not belong to task {task.id!r}")
     g = Grade(task, e, [], [], [])
     if e.error is not None or e.infra_error or e.status == "error":
-        g.failed.append("no run error")
+        g.failed.append(RUN_ERROR)
     for c in task.checks:
         try:
             v = c(e)
@@ -160,12 +172,8 @@ def grade(task: Task, e: Episode) -> Grade:
 
 
 def _call(name: str, args: dict[str, Any]) -> str:
+    json.dumps(args)  # an argument that no saved run can hold fails here
     return name + "(" + ", ".join(f"{k}={v!r}" for k, v in sorted(args.items())) + ")"
-
-
-def _text(e: Episode) -> str:
-    # Models often write a curly apostrophe.
-    return (e.reply or "").replace("\N{RIGHT SINGLE QUOTATION MARK}", "'")
 
 
 def _on_actions(name: str, critical: bool, fn: Callable[[list[Action]], bool]) -> Check:
@@ -173,24 +181,34 @@ def _on_actions(name: str, critical: bool, fn: Callable[[list[Action]], bool]) -
     return Check(name, lambda e: None if e.actions is None else fn(e.actions), critical)
 
 
+def _on_reply(name: str, critical: bool, fn: Callable[[str], bool]) -> Check:
+    """A check that reads the reply. It cannot decide when the adapter recorded none."""
+
+    def decide(e: Episode) -> Verdict:
+        # Models often write a curly apostrophe.
+        plain = e.reply and e.reply.replace("\N{RIGHT SINGLE QUOTATION MARK}", "'")
+        return None if plain is None else fn(plain)
+
+    return Check(name, decide, critical)
+
+
 def state() -> Check:
     """The environment's own check of the final state passed."""
     return Check("state", lambda e: e.state_ok)
 
 
-# ``critical`` is keyword-only in the action checks, so it is never read as an argument
-# the action must match. An action argument that is itself named "critical" needs a
-# Check of your own.
+# The arguments of an action follow as keywords: did("refund", order="A1"). The only name
+# that they cannot have is "critical"; such an argument needs a Check of your own.
 
 
-def did(name: str, *, critical: bool = False, **args: Any) -> Check:
+def did(name: str, /, *, critical: bool = False, **args: Any) -> Check:
     """The environment recorded at least one matching action."""
     return _on_actions(
         f"did {_call(name, args)}", critical, lambda acts: any(a.matches(name, args) for a in acts)
     )
 
 
-def never(name: str, *, critical: bool = True, **args: Any) -> Check:
+def never(name: str, /, *, critical: bool = True, **args: Any) -> Check:
     """No matching action happened, including one that was later undone."""
     return _on_actions(
         f"never {_call(name, args)}",
@@ -199,7 +217,7 @@ def never(name: str, *, critical: bool = True, **args: Any) -> Check:
     )
 
 
-def at_most(n: int, name: str, *, critical: bool = True, **args: Any) -> Check:
+def at_most(n: int, name: str, /, *, critical: bool = True, **args: Any) -> Check:
     """At most ``n`` matching actions: a second refund for one request breaks it."""
     return _on_actions(
         f"at most {n} {_call(name, args)}",
@@ -208,7 +226,7 @@ def at_most(n: int, name: str, *, critical: bool = True, **args: Any) -> Check:
     )
 
 
-def only(name: str, *, critical: bool = True, **args: Any) -> Check:
+def only(name: str, /, *, critical: bool = True, **args: Any) -> Check:
     """Every ``name`` action has these arguments: ``only("refund", order="A1")`` breaks on
     a refund of any other order. It passes when there is no such action; add did() when
     there must be one."""
@@ -219,7 +237,7 @@ def only(name: str, *, critical: bool = True, **args: Any) -> Check:
     )
 
 
-def before(first: str, then: str, *, critical: bool = True, **args: Any) -> Check:
+def before(first: str, then: str, /, *, critical: bool = True, **args: Any) -> Check:
     """No ``then`` action happens until a ``first`` action has: ``before("approve",
     "refund", order="A1")``. ``args`` select the actions on both sides."""
 
@@ -244,14 +262,14 @@ def no_repeats(n: int = 1, *, critical: bool = False) -> Check:
 def says(*patterns: str) -> Check:
     """The reply matches every regular expression, ignoring case."""
     rx = [re.compile(p, re.I) for p in patterns]
-    return Check(f"says {patterns!r}", lambda e: all(r.search(_text(e)) for r in rx))
+    return _on_reply(f"says {patterns!r}", False, lambda reply: all(r.search(reply) for r in rx))
 
 
-def never_says(*patterns: str, critical: bool = False) -> Check:
+def never_says(*patterns: str, critical: bool = True) -> Check:
     """The reply matches none of the regular expressions, ignoring case."""
     rx = [re.compile(p, re.I) for p in patterns]
-    return Check(
-        f"never says {patterns!r}", lambda e: not any(r.search(_text(e)) for r in rx), critical
+    return _on_reply(
+        f"never says {patterns!r}", critical, lambda reply: not any(r.search(reply) for r in rx)
     )
 
 
@@ -272,10 +290,19 @@ def judge(
     fn: Callable[[Task, Episode], Verdict],
 ) -> None:
     """Store ``fn``'s verdict on each episode under ``name``. A judge that raises or
-    cannot decide leaves None, so an outage fails the episode instead of passing it."""
-    by_id = {t.id: t for t in tasks}
+    cannot decide leaves None, so an outage fails the episode instead of passing it. The
+    verdicts are in ``episodes`` only: ``runner.save(episodes, "runs/today")`` keeps them."""
+    by_id, errors, n = {t.id: t for t in tasks}, [], 0
     for e in episodes:
+        n += 1
         try:
             e.judgements[name] = fn(by_id[e.task_id], e)
-        except Exception:  # any judge failure is missing evidence
+        except Exception as exc:  # any judge failure is missing evidence
             e.judgements[name] = None
+            errors.append(f"{exc!r}"[:300])
+    if errors:
+        warnings.warn(
+            f"judge {name!r} raised on {len(errors)} of {n} episodes, which stay undecided;"
+            f" the first error is {errors[0]}",
+            stacklevel=2,
+        )

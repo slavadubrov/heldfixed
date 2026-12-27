@@ -141,6 +141,8 @@ def test_repeats_that_are_identical_add_no_information():
         ("qwen3:8b", "llama3:8b", True),
         ("typesafe/jev", "gpt-5.6-mini", True),
         ("jev", ["gpt-5.6-mini", "typesafe/jev"], False),
+        ("gpt-5.6-2026-08-06", "gpt-5.6-2026-11-20", True),
+        ("openai/gpt-5.6-2026-08-06", "gpt-5.6-2026-08-06", False),
     ],
 )
 def test_a_model_that_was_not_held_fixed_is_an_error(reported, frozen, other):

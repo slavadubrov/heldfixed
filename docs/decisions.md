@@ -9,19 +9,21 @@ decides.
 | --- | --- | --- |
 | 1 | The candidate misses a gate. | reject |
 | 2 | A larger share of the candidate's runs has a violation. | reject |
-| 3 | The base misses a gate, and the candidate misses none. | adopt |
-| 4 | There are fewer than 6 independent tasks. | inconclusive |
-| 5 | The whole interval of the success difference lies below minus the margin, or the whole interval of a guardrail lies past its limit. | reject |
+| 3 | There are fewer than 6 independent tasks. | inconclusive |
+| 4 | The whole interval of the success difference lies below minus the margin, or the whole interval of a guardrail lies past its limit. | reject |
+| 5 | The base misses a gate. | adopt |
 | 6 | The whole interval of the success difference lies above 0, and a sign-flip test gives p ≤ 0.05. | adopt * |
 | 7 | The whole interval of the cost difference lies below 0, and the tasks rule out a success loss above the margin. | adopt * |
 | 8 | None of the above. | inconclusive |
 
-\* Inconclusive when the interval of a guardrail crosses its limit or cannot be computed.
+\* Inconclusive when the interval of a guardrail crosses its limit or cannot be computed. Rule 5
+adopts in that case too, and names the guardrail in its reasons.
 
-- Rules 1 to 3 read measured values, not intervals. A gate is your own requirement, so leave
-  room for noise when you set it.
-- A gate on a metric that was not measured is missed. A cost gate is missed while the cost of
-  any run is unknown.
+- Rules 1, 2 and 5 read measured values, not intervals. A gate is your own requirement, so
+  leave room for noise when you set it.
+- A candidate misses a gate on a metric that was not measured. It misses a cost gate while the
+  cost of any of its runs is unknown. For the base an unknown metric shows nothing, so rule 5
+  needs a measured value.
 - Inconclusive means: keep the base. The reasons say what was missing.
 
 `level` replaces 95% and 0.05 everywhere: `level=0.99` uses 99% intervals and p ≤ 0.01.
@@ -29,8 +31,9 @@ decides.
 ## One step of an improvement loop
 
 `compare(..., step=True)` asks whether the candidate is a better start for the next change.
-Rules 1, 2, 4 and 5 stay, with two changes: a gate that the base misses too does not reject
-the candidate, and rule 3 is off. The runs of these tasks then decide:
+Rules 1 to 4 stay, with two changes: a gate that the base misses too does not reject the
+candidate, and the interval of the success difference does not decide. Rule 5 is off. The runs
+of these tasks then decide:
 
 - Reject if the change broke a task. A task is broken when the candidate passes it less often
   and a one-sided Fisher exact test on its runs gives p ≤ 0.05. With 3 runs each, only a fall
@@ -39,8 +42,9 @@ the candidate, and rule 3 is off. The runs of these tasks then decide:
   counts how often swapping the two harnesses at random within each task gives as many passes.
 
 With `objective="cost_per_task"`, or another metric where less is better, a step is adopted
-when the whole interval of that metric lies below 0 and the success interval does not reach
-below minus the margin.
+when the whole interval of that metric lies below 0 and success holds. Success holds when its
+interval does not reach below minus the margin, or when no task is worse. In this mode a
+success interval that lies below minus the margin rejects the step, as in rule 4.
 
 A step says nothing about new tasks. Decide the release with the normal rule.
 
@@ -98,14 +102,14 @@ when few tasks change.
 
 ### A real gain: how often it is adopted, with the tasks that plan asks for
 
-The tasks that gain go from never passing to always passing. `plan` aims at 80%. With one run per
-task it is too optimistic by about 7 points.
+The tasks that gain go from never passing to always passing. `plan` aims at 80%. It assumes that
+two runs of one harness disagree on 10% of the tasks; here they disagree on 12%.
 
 | Gain | 1 run | 3 runs | 5 runs | 10 runs |
 |---|---|---|---|---|
-| 0.1 | 73% (151 tasks) | 80% (99 tasks) | 84% (89 tasks) | 86% (81 tasks) |
-| 0.15 | 74% (82 tasks) | 80% (58 tasks) | 84% (54 tasks) | 87% (50 tasks) |
-| 0.2 | 74% (53 tasks) | 81% (40 tasks) | 84% (38 tasks) | 86% (36 tasks) |
+| 0.1 | 78% (168 tasks) | 82% (108 tasks) | 86% (95 tasks) | 89% (86 tasks) |
+| 0.15 | 80% (92 tasks) | 87% (65 tasks) | 88% (59 tasks) | 91% (55 tasks) |
+| 0.2 | 80% (61 tasks) | 86% (46 tasks) | 91% (43 tasks) | 92% (40 tasks) |
 
 ### A loss as large as the margin: how often it passes as no worse
 

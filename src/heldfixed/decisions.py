@@ -11,10 +11,12 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import combinations
+from math import isclose
 from typing import Any
 
 from heldfixed.core import Grade
 from heldfixed.metrics import (
+    COSTS,
     LOWER_IS_BETTER,
     MEANS,
     PER_RUN,
@@ -25,16 +27,18 @@ from heldfixed.metrics import (
     cluster,
     decimals,
     mean_metric,
+    measured,
     summarize,
     task_values,
     unmeasured,
     usual_trials,
+    value,
 )
 from heldfixed.stats import (
     ZERO,
     Interval,
     bootstrap,
-    fisher_loss,
+    check_level,
     holm,
     mean_interval,
     mean_test,
@@ -94,14 +98,22 @@ def _missed(summary: Mapping[str, Any], gates: Mapping[str, tuple[str, float]]) 
     """Each missed bar's metric, with the reason."""
     out = {}
     for metric, (op, limit) in gates.items():
-        v, unpriced = summary.get(metric), summary.get("unknown_cost")
-        if metric.startswith("cost") and unpriced:
-            out[metric] = f"{metric}: cost unknown for {_count(unpriced, 'run')}"
-        elif v is None:
-            out[metric] = f"{metric}: not measured"
-        elif not OPS[op](v, limit):
+        v, unpriced = measured(summary, metric), summary.get("unknown_cost")
+        if v is None:
+            why = f"cost unknown for {_count(unpriced, 'run')}" if unpriced else "not measured"
+            out[metric] = f"{metric}: {why if metric in COSTS else 'not measured'}"
+        elif not _holds(v, op, limit):
             out[metric] = f"{metric} = {v:.4g}, needs {op} {limit:g}"
     return out
+
+
+def _holds(value: float, op: str, limit: float) -> bool:
+    """Whether a value meets a limit. A miss that is only roundoff meets it."""
+    return OPS[op](value, limit) or isclose(value, limit, abs_tol=ZERO)
+
+
+def _significant(p: float, level: float) -> bool:
+    return p <= 1 - level + ZERO
 
 
 def compare(
@@ -126,24 +138,21 @@ def compare(
 
     ``level`` is the confidence level. After comparing K candidates with one base, ``1 -
     0.05 / K`` shows which decisions still hold."""
-    if not 0 < level < 1:
-        raise ValueError("level must be between 0 and 1")
+    check_level(level)
     usecase.validate()
     check_sides(base, candidate)
-    if objective != "success":
-        if not step:
-            raise ValueError("an objective other than success needs step=True")
-        known = [m for m in (*COMPARED, *usecase.guardrails) if m in LOWER_IS_BETTER]
-        if objective not in known or objective == "cost_per_success":
-            raise ValueError(f"objective {objective!r}: use success or one of {sorted(set(known))}")
+    if objective not in ("success", *COMPARED):
+        raise ValueError(f"objective {objective!r}: use success or one of {', '.join(COMPARED)}")
+    if objective != "success" and not step:
+        raise ValueError("an objective other than success needs step=True")
     names = (base[0].episode.harness or "base", candidate[0].episode.harness or "candidate")
     if names[0] == names[1]:  # two versions of one harness
         names = (f"{names[0]} (base)", f"{names[1]} (candidate)")
+    pairs = _Pairs(base, candidate)
     summaries = {
-        name: summarize(gs, usecase.metrics, seed=seed)
+        name: summarize(gs, usecase.metrics, k=pairs.k, seed=seed)
         for name, gs in zip(names, (base, candidate), strict=True)
     }
-    pairs = _Pairs(base, candidate)
     d = pairs.values("success")
     c = Comparison(
         base=names[0],
@@ -176,9 +185,11 @@ def check_sides(*sides: Sequence[Grade]) -> None:
 
 
 class _Pairs:
-    """The usable runs of two harnesses on the tasks they share."""
+    """The usable runs of two harnesses on the tasks they share. ``k`` is the k of pass^k."""
 
-    def __init__(self, base: Sequence[Grade], candidate: Sequence[Grade]) -> None:
+    def __init__(
+        self, base: Sequence[Grade], candidate: Sequence[Grade], k: int | None = None
+    ) -> None:
         sides = [by_task(g for g in gs if not g.dropped) for gs in (base, candidate)]
         self.tasks = sorted(sides[0].keys() & sides[1].keys())
         if not self.tasks:
@@ -188,15 +199,13 @@ class _Pairs:
         self.sides = [
             [g for gs in side.values() for g in gs] for side in (self.base, self.candidate)
         ]
+        self.k = k or usual_trials(*self.sides)
 
     def values(self, name: str) -> dict[str, float]:
         """Candidate minus base on each task, for one of MEANS; empty when it is unknown."""
-        if name in PER_RUN and any(
-            PER_RUN[name](g.episode) is None for gs in self.sides for g in gs
-        ):
+        if name in PER_RUN and any(unmeasured(gs, name) for gs in self.sides):
             return {}
-        k = min(usual_trials(gs) for gs in self.sides)
-        b, c = (task_values(gs, name, k) for gs in self.sides)
+        b, c = (task_values(gs, name, self.k) for gs in self.sides)
         return {t: c[t] - b[t] for t in self.tasks if t in b and t in c}
 
     def units(self, tasks: Mapping[str, float]) -> list[str]:
@@ -214,13 +223,15 @@ class _Pairs:
         self, name: str, custom: Mapping[str, Metric], level: float, seed: int
     ) -> Delta | None:
         if name in MEANS:
-            d = self.values(name)
+            if not (d := self.values(name)):
+                return None
             ci = mean_interval(list(d.values()), level=level, clusters=self.units(d))
-            if ci is None and name not in PER_RUN and d:
-                ci = (-1.0, 1.0)  # one task says nothing about others
+            if name not in PER_RUN:  # the difference of two shares
+                lo, hi = ci or (-1.0, 1.0)  # one task says nothing about others
+                ci = max(-1.0, lo), min(1.0, hi)
             return (statistics.fmean(d.values()), ci) if ci else None
         metric = POOLED.get(name) or custom[name]
-        b, c = (metric(gs) for gs in self.sides)
+        b, c = (value(metric, gs) for gs in self.sides)
         if b is None or c is None:
             return None
 
@@ -246,13 +257,15 @@ def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objectiv
             f"more critical violations: {sc['violations']} of {sc['episodes']} runs, against"
             f" {sb['violations']} of {sb['episodes']}"
         ]
-    if base_missed and not missed and not step:
-        return "adopt", ["the base misses the bar: " + "; ".join(base_missed.values())]
+    # An unknown metric does not show that the base is below the bar.
+    below = "; ".join(why for m, why in base_missed.items() if measured(sb, m) is not None)
+    note = [f"the base misses the bar: {below}"] if below and not step else []
     if (n := len(set(pairs.unit.values()))) < MIN_UNITS:
-        what = "tasks" if n == c.tasks else "clusters of tasks"
+        what = _count(n, "task") if n == c.tasks else _count(n, "cluster") + " of tasks"
         return "inconclusive", [
-            f"{n} {what} are too few for an interval to decide; keep the base and add"
-            f" independent tasks (at least {MIN_UNITS})"
+            f"{what} cannot support a decision; keep the base and add independent tasks, at"
+            f" least {MIN_UNITS} in all",
+            *note,
         ]
     worse, unsure = _guardrails(usecase, c.deltas, objective)
     lo, hi = c.ci
@@ -260,7 +273,9 @@ def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objectiv
     if hi < -usecase.margin and not runs_decide:
         worse.insert(0, f"success is lower: {lo:+.3f} to {hi:+.3f}")
     if worse:
-        return "reject", worse
+        return "reject", worse + note
+    if note:
+        return "adopt", note + unsure
     if runs_decide:
         decision, reasons = _success_step(c, pairs)
     elif step:
@@ -291,9 +306,9 @@ def _guardrails(
         lo, hi = delta[1]
         near, far = (lo, hi) if op == "<=" else (hi, lo)
         span = f"{name} changes by {_num(name, lo)} to {_num(name, hi)}"
-        if not OPS[op](near, limit):  # the whole interval is past the limit
+        if not _holds(near, op, limit):  # the whole interval is past the limit
             broken.append(f"{span}, past its limit {op} {limit:+g}")
-        elif not own and not OPS[op](far, limit):
+        elif not own and not _holds(far, op, limit):
             unsure.append(f"{span}, which may pass its limit {op} {limit:+g}")
     return broken, unsure
 
@@ -302,20 +317,19 @@ def _release(c: Comparison, pairs: _Pairs, margin: float) -> Verdict:
     """Adopt a candidate that is more successful, or cheaper and no worse."""
     lo, hi = c.ci
     d = pairs.values("success")
+    why = f"success difference {lo:+.3f} to {hi:+.3f} does not establish a benefit; keep the base"
     if lo > 0:
         p = sign_flip_test(pairs.per_unit(d))
-        if p <= 1 - c.level:
+        if _significant(p, c.level):
             return "adopt", [f"success is higher: {lo:+.3f} to {hi:+.3f}"]
-        return "inconclusive", [
+        why = (
             f"success is higher on average ({lo:+.3f} to {hi:+.3f}), but too few tasks changed"
             f" to rule out chance: {_count(len(c.better), 'task')} better, {len(c.worse)} worse,"
             f" p = {p:.3f}; keep the base"
-        ]
+        )
     cost = c.deltas["cost_per_task"]
     if cost is None or cost[1][1] >= 0:
-        return "inconclusive", [
-            f"success difference {lo:+.3f} to {hi:+.3f} does not establish a benefit; keep the base"
-        ]
+        return "inconclusive", [why]
     cheaper = "cheaper per task ({} to {})".format(*(_num("cost_per_task", x) for x in cost[1]))
     # "No worse" needs a bound on a loss that these tasks may not have shown.
     bound = mean_interval(
@@ -323,10 +337,11 @@ def _release(c: Comparison, pairs: _Pairs, margin: float) -> Verdict:
     )
     loss = -bound[0] if bound else 1.0
     if loss > margin:
-        return "inconclusive", [
+        only = (
             f"{cheaper}, but {c.tasks} tasks cannot rule out a success loss of {loss:.3f};"
             f" the margin is {margin:g}; keep the base"
-        ]
+        )
+        return "inconclusive", [why, only] if lo > 0 else [only]
     return "adopt", [
         f"{cheaper} and no worse: a success loss above {loss:.3f} is ruled out, and the"
         f" margin is {margin:g}"
@@ -339,7 +354,9 @@ def _success_step(c: Comparison, pairs: _Pairs) -> Verdict:
     runs = [
         [[g.passed for g in gs] for gs in side.values()] for side in (pairs.base, pairs.candidate)
     ]
-    broken = sum(fisher_loss(b, r) <= 1 - c.level for b, r in zip(*runs, strict=True))
+    broken = sum(  # on one task, that the base passes more often than the candidate
+        _significant(permutation_test([r], [b]), c.level) for b, r in zip(*runs, strict=True)
+    )
     if broken:
         return "reject", [
             f"{_count(broken, 'task')} {'fail' if broken > 1 else 'fails'} runs"
@@ -356,7 +373,7 @@ def _success_step(c: Comparison, pairs: _Pairs) -> Verdict:
     counts = f"{_count(len(c.better), 'task')} better, {len(c.worse)} worse, " + (
         f"p = {p:.3f}" if p >= 0.001 else "p < 0.001"
     )
-    if p > 1 - c.level:
+    if not _significant(p, c.level):
         return "inconclusive", [
             f"{gain}, but the difference between runs does not support the gain: {counts};"
             " keep the base"
@@ -367,11 +384,14 @@ def _success_step(c: Comparison, pairs: _Pairs) -> Verdict:
 def _objective_step(c: Comparison, name: str, margin: float) -> Verdict:
     """Adopt a step that lowers ``name`` while success holds on these tasks."""
     lo, hi = c.ci
-    if lo < -margin:
-        return "inconclusive", [
-            f"success may be lower by more than {margin:g}: {lo:+.3f} to {hi:+.3f}; keep the base"
-        ]
     held = f"success holds: {lo:+.3f} to {hi:+.3f}, no lower than -{margin:g}"
+    if lo < -margin:
+        if c.worse:
+            return "inconclusive", [
+                f"success may be lower by more than {margin:g}: {lo:+.3f} to {hi:+.3f}; keep the"
+                " base"
+            ]
+        held = "success holds: no task is worse"  # gains alone widen the interval
     delta = c.deltas[name]
     if delta is None:
         return "inconclusive", [f"{name} could not be compared; keep the base", held]
@@ -389,6 +409,7 @@ class Rank:
     """One harness among several. The evidence allows any place from best to worst."""
 
     harness: str
+    metric: str  # with the k that was used, for pass^k
     value: float
     ci: Interval | None
     best: int
@@ -410,32 +431,37 @@ def rank(
     pairs. The best place of a harness is one plus the number of harnesses that beat it.
     For success and pass^k, a pair differs when the t-test and the sign-flip test both say
     so, as in compare()."""
+    check_level(level)
     usecase.validate()
     if metric not in MEANS:
         raise ValueError(f"rank on one of {', '.join(MEANS)}, not {metric!r}")
+    if not grades:
+        raise ValueError("no harness to rank")
     check_sides(*grades.values())
+    usable = {name: [g for g in gs if not g.dropped] for name, gs in grades.items()}
+    k = usual_trials(*usable.values())
     values: dict[str, tuple[float, Interval | None]] = {}
-    for name, gs in grades.items():
-        runs = [g for g in gs if not g.dropped]
-        if not runs or (metric in PER_RUN and unmeasured(runs, metric)):
+    for name, runs in usable.items():
+        mean, ci = mean_metric(runs, metric, k, level=level)
+        if mean is None or (metric in PER_RUN and unmeasured(runs, metric)):
             raise ValueError(f"{metric} is unknown for {name}")
-        value, ci = mean_metric(runs, metric, usual_trials(runs), level=level)
-        values[name] = (value or 0.0, ci)
+        values[name] = mean, ci
     sign = -1 if metric in LOWER_IS_BETTER else 1
     couples = list(combinations(grades, 2))
     gains, p_values = [], []
     for a, b in couples:
-        gain, p = _pair_test(_Pairs(grades[a], grades[b]), metric)
+        gain, p = _pair_test(_Pairs(grades[a], grades[b], k), metric)
         gains.append(sign * gain)
         p_values.append(p)
     beats: dict[str, list[str]] = {name: [] for name in grades}
     for (a, b), gain, p in zip(couples, gains, holm(p_values), strict=True):
-        if p <= 1 - level:
+        if _significant(p, level):
             winner, loser = (b, a) if gain > 0 else (a, b)
             beats[winner].append(loser)
     return [
         Rank(
             name,
+            f"pass^{k}" if metric == "pass^k" else metric,
             *values[name],
             best=1 + sum(name in lost for lost in beats.values()),
             worst=len(grades) - len(beats[name]),

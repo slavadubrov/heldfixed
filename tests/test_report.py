@@ -6,7 +6,9 @@ from helpers import REFUND, grades_for, task
 
 from heldfixed import (
     Action,
+    Check,
     Episode,
+    Grade,
     Task,
     UseCase,
     by_harness,
@@ -158,6 +160,20 @@ def test_digest_tells_no_actions_from_actions_that_were_not_recorded():
     assert "Recorded actions: none" in none and "Recorded actions" not in unknown
     long = digest(uc.grade([Episode("t", "h", reply="x" * 900)]), limit=100)
     assert "x" * 100 + " … (800 more)" in long
+    with pytest.raises(ValueError, match="samples"):
+        digest(uc.grade([Episode("t", "h")]), samples=-1)
+
+
+def test_digest_leaves_out_the_runs_that_the_use_case_drops():
+    uc = UseCase("u", [task(says("hello"))], infra="drop")
+    lost = Episode("t", "h", 0, infra_error=True, error="429")
+    text = digest(uc.grade([lost, Episode("t", "h", 1, reply="hello")]))
+    assert text.startswith("# h: 1 of 1 tasks pass every run (success 1.00)") and "429" not in text
+
+
+def test_a_run_counts_once_for_checks_that_share_a_name():
+    uc = UseCase("u", [task(Check("format", lambda e: False), Check("format", lambda e: False))])
+    assert "- `format` in 1 of 1 runs" in digest(uc.grade([Episode("t", "h")]))
 
 
 # -- figures --------------------------------------------------------------------------------
@@ -245,13 +261,42 @@ def test_the_failure_map_gives_each_task_a_row_and_each_kind_of_check_a_column()
 
 def test_the_failure_map_by_run_has_one_cell_per_task_and_run():
     _, grades = map_case()
-    svg = failure_map_svg(grades, by="runs")
-    assert svg.count("runs failed</title>") == 4
-    assert "agent · refund · 2: 1 of 1 runs failed" in svg
+    svg = ET.fromstring(failure_map_svg(grades, by="runs"))
+    tips = [t.text for t in svg.iter(f"{SVG}title") if "runs failed" in t.text]
+    assert len(tips) == 4 and "agent · refund · 2: 1 of 1 runs failed" in tips
     with pytest.raises(ValueError, match="by"):
         failure_map_svg(grades, by="tasks")
-    with pytest.raises(ValueError, match="no graded runs"):
-        failure_map_svg({"agent": []})
+    lost = [Grade(g.task, g.episode, [], [], [], dropped=True) for g in grades["agent"]]
+    for nothing in ([], lost):
+        with pytest.raises(ValueError, match="no graded runs"):
+            failure_map_svg({"agent": nothing})
+
+
+def test_the_failure_map_shows_run_errors_beside_groups_of_your_own():
+    uc = UseCase("u", [task(state())])
+    grades = {"h": uc.grade([Episode("t", "h", 0, state_ok=True, infra_error=True)])}
+    svg = failure_map_svg(grades, group=lambda name: "outcome")
+    tips = {t.text for t in ET.fromstring(svg).iter(f"{SVG}title")}
+    assert "h · t · no run error: 1 of 1 runs failed" in tips
+    assert "h · t · outcome: 0 of 1 runs failed" in tips
+
+
+def test_the_failure_map_leaves_out_the_runs_that_the_use_case_drops():
+    uc = UseCase("u", [task(state())], infra="drop")
+    lost = Episode("t", "h", 0, infra_error=True, status="error")
+    grades = {"h": uc.grade([lost, Episode("t", "h", 1, state_ok=True)])}
+    for by, col in (("checks", "state"), ("runs", "2")):
+        svg = failure_map_svg(grades, by=by)
+        tips = [t.text for t in ET.fromstring(svg).iter(f"{SVG}title")]
+        assert tips[1:] == [f"h · t · {col}: 0 of 1 runs failed"]
+
+
+def test_figures_are_ascii_so_that_no_encoding_can_break_them():
+    uc = UseCase("u", [task(state(), id="Rückgabe")])
+    grades = {"агент": uc.grade([Episode("Rückgabe", "агент", 0, state_ok=True, cost_usd=1.0)])}
+    frontier = frontier_svg({"агент": summarize(grades["агент"])}, "cost_per_task", "success")
+    for svg in (failure_map_svg(grades), frontier):
+        assert svg.isascii() and "агент" in {t.text for t in ET.fromstring(svg).iter(f"{SVG}text")}
 
 
 def test_figures_escape_what_a_harness_or_a_task_is_called():

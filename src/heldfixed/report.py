@@ -4,12 +4,20 @@ from __future__ import annotations
 
 import json
 import statistics
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
-from heldfixed.compare import Comparison, Rank
-from heldfixed.core import Grade
-from heldfixed.metrics import by_harness, by_tag, by_task, decimals, failures, summarize
+from heldfixed.core import Episode, Grade
+from heldfixed.decisions import Comparison, Rank
+from heldfixed.metrics import (
+    COSTS,
+    by_harness,
+    by_tag,
+    by_task,
+    decimals,
+    failures,
+    mean_metric,
+)
 
 LABELS = {
     "success": "Success",
@@ -41,9 +49,9 @@ def _with_interval(name: str, s: Mapping[str, Any]) -> str:
     text = f"{value:.{digits}f}"
     if ci:
         text += f" ({ci[0]:.{digits}f} to {ci[1]:.{digits}f})"
-    if name.startswith("cost") and s.get("unknown_cost"):
+    if name in COSTS and s.get("unknown_cost"):
         text += f" ({s['unknown_cost']} unknown)"
-    return text + (f", k={s['trials']}" if name == "pass^k" else "")
+    return text + (f", k={s['k']}" if name == "pass^k" else "")
 
 
 def table(summaries: Mapping[str, Mapping[str, Any]]) -> str:
@@ -71,7 +79,8 @@ def tag_table(grades: Mapping[str, Sequence[Grade]]) -> str:
         cells = []
         for groups in tags.values():
             usable = [g for g in groups.get(tag, ()) if not g.dropped]
-            cells.append(_with_interval("success", summarize(usable)) if usable else "no runs")
+            value, ci = mean_metric(usable, "success", 1)
+            cells.append(_with_interval("success", {"success": value, "success_ci": ci}))
         rows.append([tag, str(len(tasks)), *cells])
     return markdown_table(["Tag", "Tasks", *grades], rows)
 
@@ -108,13 +117,14 @@ def comparison(c: Comparison) -> str:
     return "\n".join(lines)
 
 
-def ranking(ranks: Sequence[Rank], metric: str = "success") -> str:
+def ranking(ranks: Sequence[Rank]) -> str:
     """The result of rank(): the places that the evidence allows each harness."""
+    metric = ranks[0].metric
     rows = [
         [
             f"{r.best} to {r.worst}" if r.best < r.worst else str(r.best),
             r.harness,
-            _with_interval(metric, {metric: r.value, f"{metric}_ci": r.ci, "trials": "all"}),
+            _with_interval(metric, {metric: r.value, f"{metric}_ci": r.ci}),
             ", ".join(r.beats) or "none",
         ]
         for r in ranks
@@ -129,18 +139,15 @@ def digest(grades: Sequence[Grade], *, samples: int = 1, limit: int = 1500) -> s
     before changing the harness. ``limit`` cuts long fields."""
     if len(names := by_harness(grades)) != 1:
         raise ValueError(f"digest takes one harness, got {sorted(names)}; split with by_harness()")
+    if samples < 0:
+        raise ValueError(f"samples is {samples}; it cannot be negative")
+    grades = [g for g in grades if not g.dropped]
+    if not grades:
+        return f"# {next(iter(names))}: every run ended in an infrastructure error\n"
     tasks = by_task(grades)
     failing = {t: gs for t, gs in tasks.items() if not all(g.passed for g in gs)}
     success = statistics.fmean(statistics.fmean(g.passed for g in gs) for gs in tasks.values())
     failed = failures(grades)
-
-    def cut(text: Any) -> str:
-        text = str(text)
-        return text if len(text) <= limit else text[:limit] + f" … ({len(text) - limit} more)"
-
-    def quote(text: Any) -> str:
-        return "\n".join("> " + line for line in cut(text).splitlines() or [""])
-
     out = [
         f"# {grades[0].episode.harness}: {len(tasks) - len(failing)} of {len(tasks)} tasks pass"
         f" every run (success {success:.2f})"
@@ -150,22 +157,33 @@ def digest(grades: Sequence[Grade], *, samples: int = 1, limit: int = 1500) -> s
         out += ["", f"## {task_id}: {sum(g.passed for g in gs)} of {n} runs passed", ""]
         if task.tags:
             out += ["Tags: " + ", ".join(task.tags), ""]
-        out += ["Input:", "", quote(task.input), "", "Failed checks:", ""]
+        out += ["Input:", "", _quote(task.input, limit), "", "Failed checks:", ""]
         out += [f"- `{name}` in {count} of {n} runs" for name, count in failed[task_id].items()]
         for g in [g for g in gs if not g.passed][:samples]:
-            e = g.episode
-            out += ["", f"Run {e.trial} ended `{e.status}`. Reply:", ""]
-            out += [quote("(no reply)" if e.reply is None else e.reply), ""]
-            if e.actions is not None:
-                acts = [f"{a.name}({json.dumps(a.args, default=str)})" for a in e.actions]
-                out.append("Recorded actions: " + (cut("; ".join(acts)) or "none"))
-            if e.error:
-                out.append("Error: " + cut(e.error))
-            if e.extra:
-                out.append("Trace: " + cut(json.dumps(e.extra, ensure_ascii=False, default=str)))
+            out += _run_shown(g.episode, limit)
     if passing := [t for t in tasks if t not in failing]:
         out += ["", "## Passing every run", "", ", ".join(passing)]
     return "\n".join(out) + "\n"
+
+
+def _run_shown(e: Episode, limit: int) -> Iterator[str]:
+    yield f"\nRun {e.trial} ended `{e.status}`. Reply:\n"
+    yield _quote("(no reply)" if e.reply is None else e.reply, limit) + "\n"
+    if e.actions is not None:
+        actions = "; ".join(f"{a.name}({json.dumps(a.args, default=str)})" for a in e.actions)
+        yield "Recorded actions: " + (_cut(actions, limit) or "none")
+    if e.error:
+        yield "Error: " + _cut(e.error, limit)
+    if e.extra:
+        yield "Trace: " + _cut(json.dumps(e.extra, ensure_ascii=False, default=str), limit)
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + f" … ({len(text) - limit} more)"
+
+
+def _quote(text: Any, limit: int) -> str:
+    return "\n".join("> " + line for line in _cut(str(text), limit).splitlines() or [""])
 
 
 def _tasks(n: int) -> str:

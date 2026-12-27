@@ -35,10 +35,18 @@ LOWER_IS_BETTER = frozenset(
 )
 
 
+COSTS = ("cost_per_task", "cost_per_success")
+_DECIMALS = dict.fromkeys(COSTS, 5) | {
+    "latency_p50": 2,
+    "latency_p95": 2,
+    "calls_per_task": 2,
+    "tokens_per_task": 0,
+}
+
+
 def decimals(name: str) -> int:
     """The decimals that show a value of the metric."""
-    digits = {"cost": 5, "latency": 2, "calls": 2, "tokens": 0}
-    return digits.get(name.split("_")[0], 3)
+    return _DECIMALS.get(name, 3)
 
 
 def _group[K: Hashable](grades: Iterable[Grade], key: Callable[[Grade], K]) -> dict[K, list[Grade]]:
@@ -136,6 +144,16 @@ POOLED: dict[str, Metric] = {
     "latency_p50": _latency(50),
     "latency_p95": _latency(95),
 }
+COUNTS = ("violations", "infra_errors", "unknown_verdicts", "unknown_cost")
+# What else a summary holds.
+_FACTS = ("tasks", "clusters", "trials", "k", "episodes", "dropped", "violation_tasks", "models")
+
+
+def check_names(custom: Iterable[str]) -> None:
+    """Raise ValueError for a use-case metric that would replace a part of a summary."""
+    taken = {*MEANS, *POOLED, *COUNTS, *_FACTS}
+    if bad := [name for name in custom if name in taken or name.endswith("_ci")]:
+        raise ValueError(f"custom metric {bad[0]!r} replaces a required metric or interval")
 
 
 def task_values(grades: Iterable[Grade], name: str, k: int = 1) -> dict[str, float]:
@@ -162,16 +180,38 @@ def unmeasured(grades: Iterable[Grade], name: str) -> bool:
     return any(PER_RUN[name](g.episode) is None for g in grades)
 
 
-def usual_trials(grades: Iterable[Grade]) -> int:
-    """The number of runs most tasks have; the smaller number on a tie."""
-    return min(statistics.multimode(len(gs) for gs in by_task(grades).values()))
+def usual_trials(*harnesses: Iterable[Grade]) -> int:
+    """The number of usable runs that most tasks have: the k of pass^k. For several
+    harnesses, and on a tie, the smallest."""
+    counts = (
+        [len(gs) for gs in by_task(g for g in grades if not g.dropped).values()]
+        for grades in harnesses
+    )
+    return min((n for c in counts for n in statistics.multimode(c)), default=1)
+
+
+def value(metric: Metric, grades: list[Grade]) -> float | None:
+    """A metric of pooled runs; None when it cannot be computed, as a share of nothing."""
+    try:
+        v = metric(grades)
+    except ArithmeticError:
+        return None
+    return v if v is not None and isfinite(v) else None
 
 
 def summarize(
-    grades: Sequence[Grade], metrics: Mapping[str, Metric] | None = None, *, seed: int = 0
+    grades: Sequence[Grade],
+    metrics: Mapping[str, Metric] | None = None,
+    *,
+    k: int | None = None,
+    seed: int = 0,
 ) -> dict[str, Any]:
     """The required metrics of one harness, plus any use-case metrics in ``metrics``. Every
-    rate, cost, latency, usage and use-case metric has a 95% interval: ``<name>_ci``."""
+    rate, cost, latency, usage and use-case metric has a 95% interval: ``<name>_ci``.
+
+    ``k`` is the k of pass^k, by default the number of runs that most tasks have. Pass one
+    number for all harnesses when they ran different numbers of trials."""
+    check_names(metrics or ())
     if not grades:
         raise ValueError("no graded episodes")
     if len(names := by_harness(grades)) > 1:
@@ -181,11 +221,13 @@ def summarize(
     runs = [g for g in grades if not g.dropped]
     if not runs:
         raise ValueError("every run ended in an infrastructure error and was dropped")
-    units, k = list(by_cluster(runs).values()), usual_trials(runs)
+    units, usual = list(by_cluster(runs).values()), usual_trials(runs)
+    k = k or usual
     s: dict[str, Any] = {
         "tasks": len(by_task(runs)),
         "clusters": len(units),
-        "trials": k,
+        "trials": usual,
+        "k": k,
         "episodes": len(grades),
         "dropped": len(grades) - len(runs),
         "violations": sum(bool(g.violations) for g in grades),
@@ -198,9 +240,7 @@ def summarize(
     for name in MEANS:
         s[name], s[f"{name}_ci"] = mean_metric(runs, name, k)
     for name, metric in [*POOLED.items(), *(metrics or {}).items()]:
-        if name in s or name.endswith("_ci"):
-            raise ValueError(f"custom metric {name!r} replaces a required metric or interval")
-        s[name] = metric(runs)
+        s[name] = value(metric, runs)
         s[f"{name}_ci"] = None if s[name] is None else pooled_interval(units, metric, seed=seed)
     return s
 
@@ -231,9 +271,10 @@ def pooled_interval(
     return bootstrap(units, lambda drawn: metric([g for gs in drawn for g in gs]), seed=seed)
 
 
-def coordinate(summary: Mapping[str, Any], metric: str) -> float | None:
-    """A finite frontier coordinate; cost requires measured costs for every run."""
-    if metric.startswith("cost") and summary.get("unknown_cost"):
+def measured(summary: Mapping[str, Any], metric: str) -> float | None:
+    """The value of a metric; None when it is unknown. A cost is unknown while the cost of
+    any run is."""
+    if metric in COSTS and summary.get("unknown_cost"):
         return None
     value = summary.get(metric)
     if not isinstance(value, int | float) or isinstance(value, bool) or not isfinite(value):
@@ -242,35 +283,31 @@ def coordinate(summary: Mapping[str, Any], metric: str) -> float | None:
 
 
 def pareto(
-    summaries: Mapping[str, Mapping[str, Any]],
-    x: str,
-    y: str,
-    *,
-    lower: str | Iterable[str] = (),
+    summaries: Mapping[str, Mapping[str, Any]], *metrics: str, lower: str | Iterable[str] = ()
 ) -> list[str]:
-    """The harnesses that no other harness beats on both metrics: none is at least as good
-    on ``x`` and on ``y`` and better on one of them. ``lower`` names custom metrics where
-    smaller is better. The frontier uses point estimates; harnesses whose intervals overlap
-    may swap places in another sample."""
+    """The harnesses that no other one beats, which means: is at least as good on every
+    metric and better on one. ``lower`` names custom metrics where smaller is better. A
+    harness without one of the metrics is left out. The frontier uses point estimates;
+    harnesses whose intervals overlap may swap places in another sample."""
     low = LOWER_IS_BETTER | ({lower} if isinstance(lower, str) else set(lower))
-    points: dict[str, tuple[float, float]] = {}
-    for h, s in summaries.items():
-        a, b = coordinate(s, x), coordinate(s, y)
-        if a is not None and b is not None:
-            points[h] = (-a if x in low else a, -b if y in low else b)
+    points: dict[str, list[float]] = {}
+    for name, s in summaries.items():
+        values = [v for m in metrics if (v := measured(s, m)) is not None]
+        if len(values) == len(metrics):
+            points[name] = [-v if m in low else v for m, v in zip(metrics, values, strict=True)]
     if summaries and not points:
-        raise ValueError(f"no harness has both {x} and {y}")
-    return [
-        h
-        for h, (a, b) in points.items()
-        if not any(c >= a and d >= b and (c, d) != (a, b) for c, d in points.values())
-    ]
+        raise ValueError(f"no harness has {' and '.join(metrics)}")
+
+    def beats(a: list[float], b: list[float]) -> bool:
+        return a != b and all(x >= y for x, y in zip(a, b, strict=True))
+
+    return [name for name, p in points.items() if not any(beats(q, p) for q in points.values())]
 
 
 def failures(grades: Iterable[Grade]) -> dict[str, dict[str, int]]:
     """For each task, how many runs failed each check: where to read the traces first."""
     out: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for g in grades:
-        for name in g.failed + [f"unknown: {u}" for u in g.unknown]:
+        for name in dict.fromkeys(g.failed + [f"unknown: {u}" for u in g.unknown]):
             out[g.task.id][name] += 1
     return {t: dict(c) for t, c in out.items()}

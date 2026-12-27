@@ -14,14 +14,15 @@ import statistics
 import sys
 from dataclasses import asdict, replace
 from importlib.metadata import version
+from io import TextIOWrapper
 from typing import Any
 
-from heldfixed.compare import MIN_UNITS, compare, gate_failures, rank
 from heldfixed.core import Grade
+from heldfixed.decisions import MIN_UNITS, compare, gate_failures, rank
 from heldfixed.figures import failure_map_svg, frontier_svg
+from heldfixed.findings import lint
 from heldfixed.importers import from_harbor, from_inspect
-from heldfixed.lint import lint
-from heldfixed.metrics import MEANS, summarize
+from heldfixed.metrics import MEANS, summarize, usual_trials
 from heldfixed.plan import RERUN, disagreement, smallest_difference, smallest_margin, tasks_needed
 from heldfixed.report import comparison, digest, markdown_table, ranking, table, tag_table
 from heldfixed.runner import load_runs, read_manifest, save_run, saved_usecase
@@ -33,6 +34,8 @@ Runs = dict[str, list[Grade]]
 
 
 def main(argv: list[str] | None = None) -> int:
+    if isinstance(sys.stdout, TextIOWrapper):  # a pipe on Windows has another encoding
+        sys.stdout.reconfigure(encoding="utf-8")
     args = _parser().parse_args(argv)
     try:
         return args.command(args)
@@ -109,6 +112,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def _usecase(ref: str) -> UseCase:
     module, _, name = ref.partition(":")
+    if not all(part.isidentifier() for part in module.split(".")):
+        raise ValueError(f"--usecase {ref}: write module:NAME, such as my_tasks:USECASE")
     if os.getcwd() not in sys.path:  # a use case next to the runs, as a script would see it
         sys.path.insert(0, os.getcwd())
     try:
@@ -150,19 +155,26 @@ def _lint(args: argparse.Namespace) -> int:
     return FAILED if any(f.level == "error" for f in found) else 0
 
 
+def _pilot_noise(args: argparse.Namespace, runs: Runs) -> dict[str, float]:
+    """What tasks_needed() must know of the noise: an option, or what the runs show."""
+    rerun, between = args.rerun, args.between
+    usable = [gs for all_ in runs.values() if (gs := [g for g in all_ if not g.dropped])]
+    repeats = [share for gs in usable if (share := disagreement(gs)) is not None]
+    if repeats and rerun is None:
+        rerun = statistics.fmean(repeats)
+        print(f"Two runs of one harness end differently on {rerun:.1%} of tasks.")
+    if len(usable) == 2 and between is None:
+        between = disagreement(*usable) or 0.0
+        print(f"Runs of the two harnesses end differently on {between:.1%} of tasks.")
+    return {"rerun": RERUN if rerun is None else rerun, "between": between or 0.0}
+
+
 def _plan(args: argparse.Namespace) -> int:
-    rerun, between, splits = args.rerun, args.between, {}
+    splits, runs = {}, {}
     if args.runs or args.usecase:
         usecase, runs = _load(args)
         splits = {t.split: usecase.independent(t.split) for t in usecase.tasks}
-        usable = [[g for g in gs if not g.dropped] for gs in runs.values()]
-        if usable and rerun is None:
-            rerun = statistics.fmean(disagreement(gs) for gs in usable)
-            print(f"Two runs of one harness end differently on {rerun:.1%} of tasks.")
-        if len(usable) == 2 and between is None:
-            between = disagreement(*usable)
-            print(f"Runs of the two harnesses end differently on {between:.1%} of tasks.")
-    noise = {"rerun": RERUN if rerun is None else rerun, "between": between, "power": args.power}
+    noise = {**_pilot_noise(args, runs), "power": args.power}
     head = ["Trials", "Independent tasks", "Runs per harness"]
     head += [f"Shown by the {n} tasks of {split!r}" for split, n in splits.items()]
     rows = []
@@ -199,9 +211,14 @@ def _import(args: argparse.Namespace) -> int:
     return 0
 
 
+def _summaries(usecase: UseCase, runs: Runs) -> dict[str, dict[str, Any]]:
+    k = usual_trials(*runs.values())
+    return {name: summarize(gs, usecase.metrics, k=k) for name, gs in runs.items()}
+
+
 def _summarize(args: argparse.Namespace) -> int:
     usecase, runs = _load(args)
-    sums = {name: summarize(gs, usecase.metrics) for name, gs in runs.items()}
+    sums = _summaries(usecase, runs)
     missed = {name: gate_failures(s, usecase.gates) for name, s in sums.items()}
     if args.json:
         _print_json({name: {**s, "missed": missed[name]} for name, s in sums.items()})
@@ -240,14 +257,12 @@ def _rank(args: argparse.Namespace) -> int:
     if args.json:
         _print_json([asdict(r) for r in ranks])
     else:
-        print(ranking(ranks, args.metric))
+        print(ranking(ranks))
     return 0
 
 
 def _frontier(args: argparse.Namespace) -> int:
-    usecase, runs = _load(args)
-    sums = {name: summarize(gs, usecase.metrics) for name, gs in runs.items()}
-    print(frontier_svg(sums, args.x, args.y, lower=args.lower), end="")
+    print(frontier_svg(_summaries(*_load(args)), args.x, args.y, lower=args.lower), end="")
     return 0
 
 

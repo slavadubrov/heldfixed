@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from math import isfinite
 
 from heldfixed.core import Check, Episode, Grade, Task, grade
-from heldfixed.metrics import MEANS, POOLED, Metric
+from heldfixed.metrics import COUNTS, MEANS, POOLED, Metric, check_names
 
 Bound = tuple[str, float]  # ("<=", 0.5) or (">=", 0.8)
 
@@ -27,6 +27,7 @@ class UseCase:
 
     name: str
     tasks: list[Task]
+    _: KW_ONLY
     gates: dict[str, Bound] = field(default_factory=dict)
     metrics: dict[str, Metric] = field(default_factory=dict)
     margin: float = 0.0
@@ -48,10 +49,10 @@ class UseCase:
     def validate(self) -> None:
         """Raise ValueError when a rule cannot be applied. compare() calls it again, because
         the rules may have changed since the use case was made."""
+        check_names(self.metrics)
         measured = {*MEANS, *POOLED, *self.metrics}
-        counts = {"violations", "infra_errors", "unknown_verdicts", "unknown_cost"}
         for kind, bounds, known in (
-            ("gate", self.gates, measured | counts),
+            ("gate", self.gates, measured.union(COUNTS)),
             ("guardrail", self.guardrails, measured),
         ):
             for metric, bound in bounds.items():

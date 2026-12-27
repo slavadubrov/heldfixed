@@ -8,7 +8,6 @@ import pytest
 
 from heldfixed.stats import (
     bootstrap,
-    fisher_loss,
     holm,
     mean_interval,
     mean_test,
@@ -167,15 +166,27 @@ def test_the_run_permutation_test_matches_every_relabelling():
         assert isclose(permutation_test(base, cand), expected)
 
 
-def test_the_fisher_loss_is_the_chance_that_noise_gives_so_few_passes():
-    def p(base, cand, n):
-        return fisher_loss(
-            [True] * base + [False] * (n - base), [True] * cand + [False] * (n - cand)
-        )
+def test_the_sign_flip_test_takes_many_uneven_differences():
+    # 100 clusters of 8 tasks with 14 to 20 runs: the common denominator has 40 digits.
+    rng = random.Random(1)
+    share = lambda n: rng.randint(0, n) / n  # noqa: E731
+    d = [
+        sum(share(rng.randint(14, 20)) - share(rng.randint(14, 20)) for _ in range(8))
+        for _ in range(100)
+    ]
+    assert sign_flip_test(d) == pytest.approx(mean_test(d), abs=0.02)
+    assert sign_flip_test([x + 2 for x in d]) < 0.001
 
-    assert p(3, 0, 3) == Fraction(1, 20)
-    assert p(3, 1, 3) == p(2, 0, 3) == Fraction(1, 5)
-    assert p(5, 0, 5) == Fraction(1, 252) and p(5, 1, 5) == p(4, 0, 5) == Fraction(1, 42)
+
+def test_on_one_task_the_permutation_test_is_fishers_exact_test():
+    def p(base, cand, n):
+        """The chance that the base passes so much more often than the candidate."""
+        base, cand = ([True] * x + [False] * (n - x) for x in (base, cand))
+        return permutation_test([cand], [base])
+
+    assert p(3, 0, 3) == 1 / 20
+    assert p(3, 1, 3) == p(2, 0, 3) == 1 / 5
+    assert p(5, 0, 5) == 1 / 252 and p(5, 1, 5) == p(4, 0, 5) == 1 / 42
     assert p(1, 3, 3) == 1
 
 

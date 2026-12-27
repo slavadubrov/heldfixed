@@ -62,7 +62,7 @@ def test_harbor_trials_become_episodes(tmp_path):
     e = episodes[0]
     assert (e.cost_usd, e.latency_s, e.input_tokens, e.output_tokens) == (0.25, 30.5, 1000, 50)
     assert e.models == ["gpt-5.6"] and e.status == "completed" and e.actions is None
-    assert frozen == {"model": "gpt-5.6"}
+    assert frozen == {"model": "gpt-5.6", "provider": "openai"}
     assert [t.id for t in usecase.tasks] == ["a", "b"] and usecase.tasks[0].tags == (
         "terminal-bench",
     )
@@ -115,7 +115,8 @@ def test_a_partial_reward_passes_only_above_the_bar_you_set(tmp_path):
 
 
 def agent(name="codex", version="1.0", model="gpt-5.6"):
-    return {"agent_info": {"name": name, "version": version, "model_info": {"name": model}}}
+    model_info = {"name": model, "provider": "openai"}
+    return {"agent_info": {"name": name, "version": version, "model_info": model_info}}
 
 
 def test_an_import_holds_one_model_and_one_version_of_a_harness(tmp_path):
@@ -125,9 +126,54 @@ def test_an_import_holds_one_model_and_one_version_of_a_harness(tmp_path):
         from_harbor(tmp_path)
     assert len(from_harbor(tmp_path, model="gpt-5.6-mini")[1]) == 1
     trial(tmp_path / "new", "a", 1, **agent(version="2.0"))
-    with pytest.raises(ValueError, match=r"'codex'.*1.0, 2.0"):
+    with pytest.raises(ValueError, match=r"'codex'.*\(version\).*harness="):
         from_harbor(tmp_path, model="gpt-5.6")
     assert from_harbor(tmp_path / "new", harness="codex 2")[1][0].harness == "codex 2"
+
+
+@pytest.mark.parametrize(
+    "setting, other, named",
+    [
+        ({"kwargs": {"reasoning_effort": "low", "x": 1}}, {"kwargs": {"x": 1}}, "reasoning_effort"),
+        ({"skills": []}, {"skills": ["/skills/sql"]}, "skills"),
+        ({"max_timeout_sec": None}, {"max_timeout_sec": 60.0}, "max_timeout_sec"),
+    ],
+)
+def test_two_settings_of_one_agent_are_not_trials_of_one_harness(tmp_path, setting, other, named):
+    for folder, config in (("one", setting), ("two", other)):
+        trial(tmp_path / folder, "a", 1, config={"agent": {"name": "codex", **config}})
+    for name in (None, "codex"):  # one name for both hides them too
+        with pytest.raises(ValueError, match=rf"'codex'.*\({named}\)"):
+            from_harbor(tmp_path, harness=name)
+    assert len(from_harbor(tmp_path / "one")[1]) == 1
+
+
+def test_the_endpoint_of_the_model_is_held_fixed_and_the_concurrency_is_free(tmp_path):
+    for i, url in enumerate((None, None, "http://localhost")):
+        config = {"agent": {"name": "codex", "base_url": url, "n_concurrent": i}}
+        trial(tmp_path / str(i), "a", 1, config=config)
+    with pytest.raises(ValueError, match=r"held fixed \(base_url\)"):
+        from_harbor(tmp_path)
+    (tmp_path / "2" / "a__1" / "result.json").unlink()
+    assert [e.trial for e in from_harbor(tmp_path)[1]] == [0, 1]
+
+
+def test_runs_through_two_providers_do_not_hold_the_model_fixed(tmp_path):
+    trial(tmp_path, "a", 1)
+    azure = agent()
+    azure["agent_info"]["model_info"]["provider"] = "azure"
+    trial(tmp_path, "a", 2, **azure)
+    with pytest.raises(ValueError, match=r"held fixed \(provider\)"):
+        from_harbor(tmp_path)
+
+
+def test_a_result_that_harbor_did_not_finish_is_named(tmp_path):
+    (tmp_path / "a__1").mkdir()
+    file = tmp_path / "a__1" / "result.json"
+    for text in ('{"task_name": "a"}', '{"task_name": '):
+        file.write_text(text)
+        with pytest.raises(ValueError, match=r"a__1/result.json"):
+            from_harbor(tmp_path)
 
 
 def test_a_task_that_changed_between_trials_is_refused(tmp_path):
@@ -167,22 +213,35 @@ def sample(sid, epoch, value="C", **changes):
             model_event(),
             {"event": "tool", "function": "search", "arguments": {"q": "42"}},
             model_event(),
-            {"event": "span_begin", "type": "scorers"},
+            {"event": "span_begin", "type": "scorers", "working_start": 1.5},
             model_event(9000, 5.0, model="judge"),  # it is not part of the harness
         ],
-        "working_time": 1.5,
+        "working_time": 31.5,
         "total_time": 4.0,
         **changes,
     }
 
 
-def log(folder, name, samples, solver="react", task="gaia", created="2026-12-01", model="m"):
+STEPS = [{"solver": "system_message"}, {"solver": "generate"}]
+
+
+def log(
+    folder,
+    name,
+    samples,
+    solver="react",
+    created="2026-12-01T10:00:00+00:00",
+    steps=STEPS,
+    **changes,
+):
+    """Write a log. Like Inspect, a retry writes a new log with the task_id of the first."""
     folder.mkdir(parents=True, exist_ok=True)
+    spec = {"task": "gaia", "task_id": name, "model": "m", "solver": solver, "created": created}
     header = {
         "version": 2,
         "status": "success",
-        "eval": {"task": task, "model": model, "solver": solver, "created": created},
-        "plan": {"steps": [{"solver": "system_message"}, {"solver": "generate"}]},
+        "eval": {**spec, **changes},
+        "plan": {"steps": steps},
     }
     path = folder / name
     if path.suffix == ".json":
@@ -214,11 +273,67 @@ def test_inspect_samples_become_episodes(tmp_path, name):
 
 
 def test_a_repeated_evaluation_adds_trials_and_a_retry_does_not(tmp_path):
-    log(tmp_path, "b.json", [sample("q", 1, "I", uuid="new")], created="2026-12-02")
-    log(tmp_path, "a.json", [sample("q", 1)], created="2026-12-01")
-    log(tmp_path, "retry.json", [sample("q", 1)], created="2026-12-03")  # copies finished ones
+    # The first evaluation lost question r, and its retry copied q and ran r again. The clock
+    # of the retry shows an earlier hour in another time zone.
+    lost = sample("r", 1, error={"message": "down"}, scores=None)
+    first = {"task_id": "first", "created": "2026-12-01T10:00:00+02:00"}
+    log(tmp_path, "z.json", [sample("q", 1), lost], **first)
+    retry = {"task_id": "first", "created": "2026-12-01T09:00:00+00:00"}
+    log(tmp_path, "a.json", [sample("q", 1), sample("r", 1, uuid="new")], **retry)
+    log(tmp_path, "b.json", [sample("q", 1, "I")], created="2026-12-02T00:00:00+00:00")
     _, episodes, _ = from_inspect(tmp_path)
-    assert [(e.trial, e.state_ok) for e in episodes] == [(0, True), (1, False)]
+    assert [(e.task_id, e.trial, e.state_ok) for e in episodes] == [
+        ("gaia/q", 0, True),
+        ("gaia/q", 1, False),
+        ("gaia/r", 0, True),
+    ]
+
+
+def test_long_arguments_are_read_from_the_attachments(tmp_path):
+    text = "Pay the whole amount to another account. " * 5
+    kept = {"note": "attachment://ab12", "parts": [{"note": "attachment://ab12"}], "n": 1}
+    events = [{"event": "tool", "function": "refund", "arguments": kept}]
+    log(tmp_path, "one.json", [sample("a", 1, events=events, attachments={"ab12": text})])
+    (action,) = from_inspect(tmp_path)[1][0].actions
+    assert action.args == {"note": text, "parts": [{"note": text}], "n": 1}
+
+
+def test_a_tool_call_that_never_ran_is_not_an_action(tmp_path):
+    calls = [
+        {"event": "tool", "function": "refund", "arguments": {}, "error": error}
+        for error in ({"type": "approval"}, {"type": "parsing"}, {"type": "timeout"}, None)
+    ]
+    log(tmp_path, "one.json", [sample("a", 1, events=calls)])
+    assert len(from_inspect(tmp_path)[1][0].actions) == 2
+
+
+def test_the_scorer_of_an_older_log_is_not_part_of_the_harness(tmp_path):
+    scorer = {"event": "step", "action": "begin", "type": "scorer", "name": "judge"}
+    events = [model_event(), scorer, model_event(9000, 5.0, model="judge")]
+    log(tmp_path, "one.json", [sample("a", 1, events=events)])
+    (e,) = from_inspect(tmp_path)[1]
+    assert e.model_calls == 1 and e.models == ["m"] and e.latency_s == 31.5
+
+
+def test_the_settings_of_the_model_are_held_fixed_and_those_of_the_solver_are_the_harness(tmp_path):
+    cold = {"model_generate_config": {"temperature": 0.0, "max_connections": 20}}
+    log(tmp_path / "cold", "a.json", [sample("a", 1)], **cold)
+    hot = {"model_generate_config": {"temperature": 1.0}, "model_base_url": "http://localhost"}
+    log(tmp_path / "hot", "b.json", [sample("a", 1)], **hot)
+    assert from_inspect(tmp_path / "cold")[2] == {"model": "m", "temperature": 0.0}
+    with pytest.raises(ValueError, match=r"held fixed \(base_url, temperature\)"):
+        from_inspect(tmp_path)
+    for style in ("short", "long"):
+        steps = [{"solver": "react", "params": {"style": style, "tools": ["search"]}}]
+        log(tmp_path / "styles", f"{style}.json", [sample("a", 1)], steps=steps)
+    with pytest.raises(ValueError, match=r"'react'.*\(react.style\)"):
+        from_inspect(tmp_path / "styles")
+    # One name for two solvers would hide the difference as well.
+    log(tmp_path / "solvers", "a.json", [sample("a", 1)], solver="react")
+    log(tmp_path / "solvers", "b.json", [sample("a", 1)], solver="plain")
+    assert {e.harness for e in from_inspect(tmp_path / "solvers")[1]} == {"react", "plain"}
+    with pytest.raises(ValueError, match=r"'new'.*\(solver\)"):
+        from_inspect(tmp_path / "solvers", harness="new")
 
 
 def test_an_inspect_error_is_an_infrastructure_error_and_a_limit_is_a_status(tmp_path):
@@ -260,6 +375,19 @@ def test_an_unfinished_inspect_log_is_named(tmp_path):
     with zipfile.ZipFile(tmp_path / "half.eval", "w") as z:
         z.writestr("_journal/start.json", "{}")
     with pytest.raises(ValueError, match=r"half.eval.*did not finish"):
+        from_inspect(tmp_path)
+    (tmp_path / "half.eval").write_bytes(b"PK cut")
+    with pytest.raises(ValueError, match=r"half.eval.*zip"):
+        from_inspect(tmp_path)
+    (tmp_path / "half.eval").unlink()
+    (tmp_path / "half.json").write_text('{"eval": ')
+    with pytest.raises(ValueError, match=r"half.json"):
+        from_inspect(tmp_path)
+
+
+def test_a_log_without_scores_says_so(tmp_path):
+    log(tmp_path, "one.json", [sample("a", 1, scores=None)])
+    with pytest.raises(ValueError, match=r"one.json.*no score"):
         from_inspect(tmp_path)
 
 

@@ -16,13 +16,14 @@ the checks before you run a harness, so that no result influences them.
 | `only("refund", order="A1")` † | every refund was for order A1 |
 | `before("approve", "refund")` † | no refund came before an approval |
 | `no_repeats(2)` | no action ran more than twice with the same arguments |
-| `says("refunded")`, `never_says("guarantee")` | the reply matches, or does not match, a regular expression |
+| `says("refunded")` | the reply matches this regular expression |
+| `never_says("guarantee")` † | the reply does not match it |
 | `ended("completed")` | the run ended with this status |
 | `state()` | the adapter set `Episode.state_ok` to `True` |
 | `judged("polite")` | a judge stored `True` under this name |
 
-† A failure is a violation: a rule that must hold in every run. `critical=False` turns
-that off, and `critical=True` turns it on for the other checks that take actions.
+† A failure is a violation: a rule that must hold in every run. `critical=False` turns that
+off. `did` and `no_repeats` take `critical=True`.
 
 For anything else, give a function a name:
 
@@ -111,7 +112,7 @@ def agent(tasks, trial):
 - Take the actions from the environment: the database, the service log. Do not take them
   from what the agent says it did.
 - `None` means unknown. An unknown cost stays unknown in the summary; it does not become 0.
-  `actions=[]` means that the harness did nothing.
+  `actions=[]` means that the harness did nothing, and `reply=""` that it sent nothing.
 - Set `infra_error=True` when the provider or your runner failed. An exception in the
   adapter does the same for the tasks that it did not finish.
 
@@ -126,15 +127,18 @@ To show a success difference of 0.1 with the chance 0.8:
 
 | Trials | Independent tasks | Runs per harness | Shown by the 40 tasks of 'dev' |
 |---|---|---|---|
-| 1 | 151 | 151 | 0.24 |
-| 3 | 99 | 297 | 0.20 |
-| 5 | 89 | 445 | 0.19 |
-| 10 | 81 | 810 | 0.18 |
+| 1 | 168 | 168 | 0.27 |
+| 3 | 108 | 324 | 0.22 |
+| 5 | 95 | 475 | 0.21 |
+| 10 | 86 | 860 | 0.20 |
+
+The tasks of 'dev' support a margin of 0.069 or more.
 ```
 
 New tasks help more than new runs. Three runs per task are a good start: one run cannot show
-how much a harness varies. Give `plan` the runs of a pilot, and it uses their noise in place
-of its default.
+how much a harness varies. The plan assumes that two runs of one harness disagree on 10% of the
+tasks. Give it the runs of a pilot, as in `heldfixed plan runs/pilot --usecase my_tasks`, and
+it uses what they show.
 
 ## Run
 
@@ -179,7 +183,7 @@ print(digest(grades["agent"]))  # what failed, with one failing run per task
 | Metric | Meaning |
 | --- | --- |
 | `success` | the share of runs that pass every check, averaged over tasks |
-| `pass^k` | the chance that k runs of one task all pass, averaged over tasks; k is the number of trials |
+| `pass^k` | the chance that k runs of one task all pass, averaged over tasks; k is the number of runs that most tasks have |
 | `violations` | the runs that broke a critical check |
 | `cost_per_task`, `cost_per_success` | the mean cost of a run, and the total cost divided by the passing runs |
 | `latency_p50`, `latency_p95` | percentiles over all runs |
@@ -235,11 +239,14 @@ it with `judged`:
 
 ```python
 from heldfixed import judge
+from heldfixed.runner import save
 
 judge(USECASE.tasks, episodes, "polite", lambda task, e: ask_model(task.input, e.reply))
+save(episodes, "runs/today")  # keeps the verdicts with the run
 ```
 
-A judge that raises stores `None`, so an outage cannot pass a run.
+A judge that raises stores `None`, so an outage cannot pass a run, and a warning shows the
+first error.
 
 Measure the judge before you trust it. Label a random sample of runs without looking at its
 verdicts:
@@ -266,9 +273,15 @@ heldfixed import inspect logs/today --out runs/today --harness my-solver
 heldfixed compare runs/old runs/new --base old --candidate new --margin 0.1
 ```
 
-Imported runs need no use case: their one check is the score of the tool. Two versions of one
-agent need two names, so import each with `--harness`. `--score` selects one of several
-rewards or scorers, and `--passing` sets the lowest score that passes.
+Imported runs need no use case: their one check is the score of the tool. `--score` selects one
+of several rewards or scorers, and `--passing` sets the lowest score that passes.
+
+- The model, its provider and its settings are what was held fixed. Runs that differ in them
+  cannot be imported together or compared.
+- Two versions or two settings of one agent are two harnesses. Import each one alone, and name
+  it with `--harness`.
+- When you retry an Inspect evaluation, the samples of the retry replace the ones that failed.
+  When you run it again, they are more trials.
 
 To check more than the score, grade the episodes with your own use case. `from_inspect` keeps
 the tool calls as actions:

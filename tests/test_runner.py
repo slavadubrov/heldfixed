@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 from helpers import task
@@ -12,11 +15,13 @@ from heldfixed import (
     at_most,
     did,
     ended,
+    judge,
     judged,
     load_runs,
     never,
     never_says,
     run,
+    save_run,
     says,
     state,
 )
@@ -212,6 +217,49 @@ def test_an_interrupted_run_resumes_with_only_what_is_missing(tmp_path):
     assert manifest["finished"] and len(manifest["resumed"]) == 1
 
 
+def test_a_write_that_was_cut_inside_a_letter_does_not_stop_a_resume(tmp_path):
+    def adapter(tasks, trial):
+        yield Episode("t0", reply="ü", state_ok=True)
+
+    run(cases(), {"h": adapter}, trials=1, frozen=FROZEN, out=tmp_path)
+    path = tmp_path / "episodes.jsonl"
+    whole = path.read_bytes()
+    for cut in range(whole.index(b'"reply"'), whole.index(b'"actions"')):
+        path.write_bytes(whole + whole[:cut])
+        again = run(cases(), {"h": adapter}, trials=1, frozen=FROZEN, out=tmp_path, resume=True)
+        assert len(again) == 1 and path.read_bytes() == whole
+
+
+def test_a_reply_that_is_no_valid_text_is_saved_too(tmp_path):
+    def adapter(tasks, trial):
+        yield Episode("t0", state_ok=True, reply="half an emoji: \ud83d")
+
+    eps = run(cases(), {"h": adapter}, trials=1, frozen=FROZEN, out=tmp_path)
+    assert load(tmp_path) == eps
+
+
+def test_a_run_that_stopped_before_its_first_episode_resumes(tmp_path):
+    run(cases(), {"h": passing}, trials=1, frozen=FROZEN, out=tmp_path)
+    (tmp_path / "episodes.jsonl").unlink()
+    assert len(run(cases(), {"h": passing}, trials=1, frozen=FROZEN, out=tmp_path, resume=True))
+
+
+def test_resuming_needs_the_same_settings_and_not_the_same_python_types(tmp_path):
+    frozen = {"model": "m", "stop": ("END", "STOP"), "bias": {17: -1}}
+    adapters = {"a": passing, "b": passing}
+    run(cases(), adapters, trials=1, frozen=frozen, out=tmp_path)
+    again = dict(reversed(adapters.items()))
+    run(cases(), again, trials=2, frozen=frozen, out=tmp_path, resume=True)
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert manifest["harnesses"] == ["a", "b"] and manifest["trials"] == 2
+
+
+def test_runs_of_another_tool_cannot_be_resumed(tmp_path):
+    save_run(cases(), [Episode("t0", "h")], FROZEN, tmp_path / "x")
+    with pytest.raises(ValueError, match="did not make"):
+        run(cases(), {"h": passing}, trials=2, frozen=FROZEN, out=tmp_path / "x", resume=True)
+
+
 def test_resuming_runs_infrastructure_errors_again_but_never_failures(tmp_path):
     def flaky(tasks, trial):
         return [
@@ -281,6 +329,24 @@ def test_load_names_the_line_it_cannot_read(tmp_path):
 # -- what makes two runs comparable ---------------------------------------------------------
 
 
+def test_the_fingerprint_is_the_same_in_every_process():
+    # The order of a set of strings changes with every start of Python.
+    code = (
+        "from heldfixed import Task; from heldfixed.runner import fingerprint;"
+        "print(fingerprint([Task('t', {'tools': {'a', 'b', 'c', 'd', 'e'}}, ())]))"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONHASHSEED"}
+    found = {
+        subprocess.run(
+            [sys.executable, "-c", code], env={**env, "PYTHONHASHSEED": seed}, capture_output=True
+        ).stdout
+        for seed in "123"
+    }
+    assert len(found) == 1 and found != {b""}
+    with pytest.raises(ValueError, match=r"task 't'.*object at"):  # an address in memory
+        fingerprint([Task("t", object(), ())])
+
+
 def test_changing_a_check_changes_the_fingerprint_and_blocks_comparison():
     a, b = fingerprint([task(says("refunded"))]), fingerprint([task(says("refund"))])
     m = {"usecase": "u", "usecase_version": "1", "split": "dev", "frozen": {"model": "x"}}
@@ -317,7 +383,7 @@ def test_the_fingerprint_is_the_one_harness_evals_wrote():
             "ana: refund A2",
             (
                 at_most(1, "refund"),
-                never_says("sorry"),
+                never_says("sorry", critical=False),
                 ended("completed"),
                 state(),
                 judged("kind"),
@@ -331,6 +397,33 @@ def test_the_fingerprint_is_the_one_harness_evals_wrote():
 # -- saved runs -----------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "episodes, message",
+    [
+        ([], "no episodes"),
+        ([Episode("t0", "h"), Episode("t0", "h"), Episode("t1", "h")], "trial 0 twice"),
+        ([Episode("t0", "h")], "no run of task 't1'"),
+        ([Episode("other", "h")], "no task 'other'"),
+        ([Episode("held-out", "h")], "outside the manifest"),
+    ],
+)
+def test_save_run_refuses_what_load_runs_would_refuse(tmp_path, episodes, message):
+    uc = UseCase("u", [task(state(), id=t) for t in ("t0", "t1")])
+    uc.tasks.append(task(state(), id="held-out", split="test"))
+    with pytest.raises(ValueError, match=message):
+        save_run(uc, episodes, FROZEN, tmp_path / "x")
+    assert not (tmp_path / "x").exists()
+
+
+def test_the_verdicts_of_a_judge_can_be_kept_with_a_run(tmp_path):
+    uc = UseCase("u", [task(judged("polite"), id="t0")])
+    run(uc, {"h": passing}, trials=1, frozen=FROZEN, out=tmp_path)
+    episodes = load(tmp_path)
+    judge(uc.tasks, episodes, "polite", lambda task, e: True)
+    save(episodes, tmp_path)
+    assert load_runs(uc, tmp_path)["h"][0].passed
+
+
 def saved(tmp_path, name, uc, frozen=FROZEN, trials=2):
     run(uc, {name: passing}, trials=trials, frozen=frozen, out=tmp_path / name)
     return tmp_path / name
@@ -341,6 +434,13 @@ def test_saved_runs_come_back_graded_by_harness(tmp_path):
     a, b = saved(tmp_path, "a", uc), saved(tmp_path, "b", uc)
     runs = load_runs(uc, a, b / "episodes.jsonl")
     assert {h: len(gs) for h, gs in runs.items()} == {"a": 4, "b": 4}
+
+
+def test_a_harness_that_is_missing_from_a_saved_run_is_noticed(tmp_path):
+    run(cases(), {"a": passing, "b": passing}, trials=1, frozen=FROZEN, out=tmp_path)
+    save([e for e in load(tmp_path) if e.harness == "a"], tmp_path)
+    with pytest.raises(ValueError, match="no episodes of harness 'b'"):
+        load_runs(cases(), tmp_path)
 
 
 @pytest.mark.parametrize("change", ["model", "checks", "version", "missing", "unfinished", "again"])

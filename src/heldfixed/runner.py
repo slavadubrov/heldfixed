@@ -13,6 +13,7 @@ import json
 import warnings
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -37,9 +38,22 @@ def fingerprint(tasks: Iterable[Task]) -> str:
     only when their fingerprints match: a changed check makes a different evaluation."""
     h = hashlib.sha256()
     for t in sorted(tasks, key=lambda t: t.id):
-        row = [t.id, t.split, t.input, [(c.name, c.critical) for c in t.checks]]
-        h.update(json.dumps(row, sort_keys=True, default=str).encode())
+        row = [t.id, t.split, _input(t), [(c.name, c.critical) for c in t.checks]]
+        h.update(json.dumps(row, sort_keys=True).encode())
     return h.hexdigest()[:16]
+
+
+def _input(task: Task) -> Any:
+    """The input of a task as JSON holds it, the same in every process."""
+
+    def store(value: Any) -> Any:
+        if isinstance(value, set | frozenset):  # its order changes with every start of Python
+            return sorted(value, key=repr)
+        if " at 0x" in (text := str(value)):  # an address in memory
+            raise ValueError(f"task {task.id!r}: the input holds {text}; use data in its place")
+        return text
+
+    return json.loads(json.dumps(task.input, default=store))
 
 
 def run(
@@ -74,7 +88,7 @@ def run(
     if not tasks:
         raise ValueError(f"no tasks in split {split!r}")
     names = list(harnesses)
-    manifest = {
+    manifest: dict[str, Any] = {
         **_held_fixed(usecase, split, frozen),
         "harnesses": names,
         "trials": trials,
@@ -85,16 +99,18 @@ def run(
     folder = None if out is None else Path(out)
     if folder is not None:
         done = _open(folder, manifest, resume)
+        names = manifest["harnesses"]
     warned: set[str] = set()
-    for trial in range(trials):
-        start = trial % len(names)
-        for name in names[start:] + names[:start]:
-            todo = [t for t in tasks if (name, trial, t.id) not in done]
-            for e in _observe(name, harnesses[name], todo, trial, warned) if todo else ():
-                done[name, trial, e.task_id] = e
-                if folder is not None:
-                    with open(folder / EPISODES, "a", encoding="utf-8") as f:
-                        f.write(_line(e))
+    # Line by line: every episode is on disk as soon as it is written.
+    with open(folder / EPISODES, "a", 1, "utf-8") if folder else nullcontext() as file:
+        for trial in range(trials):
+            start = trial % len(names)
+            for name in names[start:] + names[:start]:
+                todo = [t for t in tasks if (name, trial, t.id) not in done]
+                for e in _observe(name, harnesses[name], todo, trial, warned) if todo else ():
+                    done[name, trial, e.task_id] = e
+                    if file:
+                        file.write(_line(e))
     episodes = [done[name, trial, t.id] for trial in range(trials) for name in names for t in tasks]
     if folder is not None:
         save(episodes, folder / EPISODES)
@@ -113,12 +129,14 @@ def _open(folder: Path, manifest: dict[str, Any], resume: bool) -> dict[Key, Epi
                 " another folder"
             )
         old = read_manifest(folder)
+        if old.get("imported"):
+            raise ValueError(f"{folder} holds runs that run() did not make and cannot continue")
         comparable(old, manifest)
-        if old["harnesses"] != manifest["harnesses"]:
+        if set(old["harnesses"]) != set(manifest["harnesses"]):
             raise ValueError(f"{folder} holds a run of other harnesses: {old['harnesses']}")
         if old["trials"] > manifest["trials"]:
             raise ValueError(f"{folder} holds a run of {old['trials']} trials; ask for as many")
-        manifest["started"] = old["started"]
+        manifest |= {key: old[key] for key in ("harnesses", "started")}
         manifest["resumed"] = [*old.get("resumed", []), _now()]
         text = json.dumps(manifest, indent=2) + "\n"
         path = folder / EPISODES
@@ -129,8 +147,8 @@ def _open(folder: Path, manifest: dict[str, Any], resume: bool) -> dict[Key, Epi
     elif (folder / EPISODES).exists():
         raise ValueError(f"{folder} holds episodes and no manifest; choose another folder")
     folder.mkdir(parents=True, exist_ok=True)
+    _replace(folder / MANIFEST, [text])  # first: episodes without it cannot be continued
     save(done.values(), folder / EPISODES)
-    _replace(folder / MANIFEST, [text])
     return done
 
 
@@ -197,20 +215,24 @@ def save_run(
     if (folder / MANIFEST).exists() or (folder / EPISODES).exists():
         raise ValueError(f"{folder} already holds a run; choose another folder")
     clean = [_clean(e, e.harness, e.trial) for e in episodes]
+    if not clean:
+        raise ValueError("no episodes to save")
     manifest = {
         **_held_fixed(usecase, split, frozen),
         "harnesses": list(dict.fromkeys(e.harness for e in clean)),
-        "trials": max((e.trial for e in clean), default=-1) + 1,
+        "trials": max(e.trial for e in clean) + 1,
         "evaluator": EVALUATOR,
         "imported": True,
         "finished": _now(),
     }
     tasks = usecase.split(split)
+    for name, grades in by_harness(usecase.grade(clean)).items():
+        _check_complete(name, grades, tasks, manifest)
     if all([c.name for c in t.checks] == [state().name] for t in tasks):
         manifest["tasks"] = [
             {
                 "id": t.id,
-                "input": json.loads(json.dumps(t.input, default=str)),
+                "input": _input(t),
                 "tags": t.tags,
                 "cluster": t.cluster,
             }
@@ -243,7 +265,7 @@ def _held_fixed(usecase: UseCase, split: str, frozen: Mapping[str, Any]) -> dict
         "usecase_version": usecase.version,
         "fingerprint": fingerprint(usecase.split(split)),
         "split": split,
-        "frozen": dict(frozen),
+        "frozen": json.loads(json.dumps(dict(frozen))),  # as a saved manifest holds it
     }
 
 
@@ -259,13 +281,20 @@ def comparable(a: Mapping[str, Any], b: Mapping[str, Any]) -> None:
 
 
 def save(episodes: Iterable[Episode], path: Path | str) -> None:
-    """Write one JSON line per episode. The old file stays until every line is written."""
-    _replace(Path(path), map(_line, episodes))
+    """Write one JSON line per episode to a file, or to the file of a run's folder. The old
+    file stays until every line is written."""
+    _replace(_file(path), map(_line, episodes))
 
 
 def load(path: Path | str) -> list[Episode]:
-    """The episodes that ``save`` or ``run(..., out=...)`` wrote."""
-    return _parse(Path(path).read_text(encoding="utf-8"), Path(path))
+    """The episodes of a file, or of a run's folder."""
+    path = _file(path)
+    return _parse(path.read_text(encoding="utf-8"), path)
+
+
+def _file(path: Path | str) -> Path:
+    path = Path(path)
+    return path / EPISODES if path.is_dir() else path
 
 
 def read_manifest(path: Path | str) -> dict[str, Any]:
@@ -294,10 +323,10 @@ def load_runs(usecase: UseCase, *paths: Path | str) -> dict[str, list[Grade]]:
         comparable(first, manifest)
         if not manifest.get("finished"):
             raise ValueError(f"{path}: the run did not finish; continue it with resume=True")
-        file = path / EPISODES if path.is_dir() else path
-        grades = by_harness(usecase.grade(load(file)))
-        if not grades:
-            raise ValueError(f"{file} has no episodes")
+        grades = by_harness(usecase.grade(load(path)))
+        for name in manifest["harnesses"]:
+            if name not in grades:
+                raise ValueError(f"{path} has no episodes of harness {name!r}")
         for name, gs in grades.items():
             if name in out:  # pooling two versions would hide both
                 raise ValueError(
@@ -327,7 +356,8 @@ def _check_complete(
 
 
 def _line(e: Episode) -> str:
-    return json.dumps(e.to_dict(), ensure_ascii=False, allow_nan=False) + "\n"
+    # In ASCII a cut line is still readable, and so is a reply that is no valid Unicode.
+    return json.dumps(e.to_dict(), allow_nan=False) + "\n"
 
 
 def _parse(text: str, path: Path) -> list[Episode]:

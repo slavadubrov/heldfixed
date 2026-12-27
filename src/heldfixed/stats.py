@@ -33,9 +33,15 @@ def _t_inside(t: float, df: int) -> float:
     return (angle + area) * 2 / pi if odd else area
 
 
+def check_level(level: float) -> None:
+    if not 0 < level < 1:
+        raise ValueError(f"a level lies between 0 and 1, such as 0.95; this one is {level}")
+
+
 @lru_cache(maxsize=256)
 def t_quantile(level: float, df: int) -> float:
     """The t for which P(|T| <= t) is ``level``: 2.0 for a 95% interval and 60 degrees."""
+    check_level(level)
     lo, hi = 0.0, 1.0
     while _t_inside(hi, df) < level:
         hi *= 2
@@ -154,7 +160,7 @@ def sign_flip_test(diffs: Sequence[float]) -> float:
         return 1.0
     width = len(sizes) + 1
     if width * total > EXACT_BITS:
-        return erfc(seen / sqrt(2 * sum(x * x for x in sizes)))
+        return erfc(sqrt(Fraction(seen * seen, 2 * sum(x * x for x in sizes))))
     # One integer holds how many sign assignments reach each positive sum: the count for sum
     # s is its digit s in base 2**width. Adding a task shifts a copy by the task's size.
     counts = 1
@@ -174,7 +180,8 @@ def permutation_test(
     ``base_runs[i]`` and ``candidate_runs[i]`` hold the pass results of task i's runs. If
     the change does nothing, the two labels can be swapped between the runs of one task.
     The candidate's passes in a task then follow the hypergeometric distribution. The
-    p-value is the chance that swapping leaves the candidate at least as many passes."""
+    p-value is the chance that swapping leaves the candidate at least as many passes. For
+    one task this is Fisher's exact test."""
     counts, total, seen = [1], 1, 0
     for b, c in zip(base_runs, candidate_runs, strict=True):
         nb, nc = len(b), len(c)
@@ -191,19 +198,6 @@ def permutation_test(
                 new[i + x] += a * w
         counts, total = new, total * comb(nb + nc, nc)
     return sum(counts[seen:]) / total
-
-
-def fisher_loss(base: Sequence[bool], candidate: Sequence[bool]) -> Fraction:
-    """The one-sided Fisher exact p-value that one task's candidate runs pass less often:
-    the chance that the task's passes, dealt at random between the two harnesses, leave the
-    candidate this few or fewer."""
-    nb, nc = len(base), len(candidate)
-    if not nb or not nc:
-        raise ValueError("every task needs at least one run of each harness")
-    c = sum(map(bool, candidate))
-    k = sum(map(bool, base)) + c
-    low = sum(comb(k, x) * comb(nb + nc - k, nc - x) for x in range(c + 1))
-    return Fraction(low, comb(nb + nc, nc))
 
 
 def holm(p_values: Sequence[float]) -> list[float]:

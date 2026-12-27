@@ -2,7 +2,6 @@
 
 from importlib.metadata import version
 
-from heldfixed.compare import Comparison, Rank, compare, rank
 from heldfixed.core import (
     Action,
     Check,
@@ -22,8 +21,9 @@ from heldfixed.core import (
     says,
     state,
 )
+from heldfixed.decisions import Comparison, Rank, compare, rank
+from heldfixed.findings import Finding, lint
 from heldfixed.judges import agreement, corrected_mean
-from heldfixed.lint import Finding, lint
 from heldfixed.metrics import (
     by_harness,
     summarize,

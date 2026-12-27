@@ -27,7 +27,8 @@ def passes(check, *actions):
 
 
 def test_missing_evidence_fails_closed_and_only_critical_checks_are_violations():
-    g = grade(task(state(), never("refund"), says("refunded")), Episode("t", actions=[REFUND]))
+    e = Episode("t", actions=[REFUND], reply="Done.")
+    g = grade(task(state(), never("refund"), says("refunded")), e)
     assert not g.passed
     assert g.unknown == ["state"]
     assert g.violations == ["never refund()"]
@@ -51,6 +52,11 @@ def test_action_checks_are_undecided_when_the_adapter_recorded_no_actions(check)
     assert check(Episode("t", actions=[])) is not None
 
 
+def test_reply_checks_are_undecided_when_the_adapter_recorded_no_reply():
+    for check in (says("refunded"), never_says("password")):
+        assert check(Episode("t")) is None and check(Episode("t", reply="")) is not None
+
+
 @pytest.mark.parametrize("error", [{"infra_error": True}, {"status": "error"}, {"error": ""}])
 def test_a_run_error_fails_even_when_every_check_passes(error):
     g = grade(task(state()), Episode("t", state_ok=True, **error))
@@ -66,6 +72,29 @@ def test_action_checks_distinguish_missing_arguments_from_explicit_nulls():
 def test_an_argument_that_is_true_does_not_match_one():
     assert not passes(did("notify", urgent=True), Action("notify", {"urgent": 1}))
     assert passes(did("pay", amount=25), Action("pay", {"amount": 25.0}))
+
+
+def test_arguments_are_compared_as_a_saved_run_holds_them():
+    # JSON has no tuples, and the keys of its objects are text.
+    check = never("refund", orders=("A1", "A2"), cents={1: 500})
+    for args in (
+        {"orders": ("A1", "A2"), "cents": {1: 500}},
+        {"orders": ["A1", "A2"], "cents": {"1": 500}},
+    ):
+        assert not passes(check, Action("refund", args))
+    with pytest.raises(TypeError, match="JSON"):
+        never("refund", when=object())
+
+
+def test_an_argument_may_have_the_name_of_a_parameter():
+    created = Action("create_user", {"name": "Ann", "n": 1, "first": True, "then": False})
+    for check in (
+        did("create_user", name="Ann"),
+        at_most(1, "create_user", n=1, name="Ann"),
+        only("create_user", name="Ann"),
+        before("check", "delete_user", first=True, then=False),
+    ):
+        assert passes(check, created)
 
 
 def test_never_counts_an_action_that_a_later_write_undid():
@@ -110,6 +139,7 @@ def test_critical_is_a_flag_on_action_checks_not_an_argument_filter():
     assert never("refund", critical=False).critical is False
     assert did("refund", critical=True).critical
     assert at_most(0, "refund", critical=False).critical is False
+    assert never_says("password").critical and not never_says("sorry", critical=False).critical
 
 
 def test_grading_requires_the_episode_to_belong_to_the_task():
@@ -132,7 +162,8 @@ def test_a_judge_that_raises_leaves_no_verdict_and_the_episode_fails():
             raise TimeoutError
         return True
 
-    judge([t], eps, "helpful", flaky)
+    with pytest.warns(UserWarning, match=r"judge 'helpful' raised on 1 of 2 .*TimeoutError"):
+        judge([t], eps, "helpful", flaky)
     assert [grade(t, e).passed for e in eps] == [True, False]
 
 
@@ -160,6 +191,7 @@ def test_only_a_real_boolean_is_a_verdict(verdict):
         ({"task_id": "t", "input_tokens": "12"}, "input_tokens is '12'"),
         ({"task_id": "t", "model_calls": True}, "model_calls is True"),
         ({"task_id": "t", "trial": -1}, "trial"),
+        ({"task_id": "t", "models": "gpt-5.6"}, "models is 'gpt-5.6'"),
         (["t"], "object"),
     ],
 )
@@ -188,6 +220,17 @@ def test_a_use_case_rejects_bad_gates_margins_and_bare_functions():
         UseCase("u", [task(state()), task(state())])
     with pytest.raises(ValueError, match="infra"):
         UseCase("u", [task(state())], infra="ignore")
+    with pytest.raises(ValueError, match="tags"):
+        task(state(), tags="refund")
+    with pytest.raises(TypeError):
+        UseCase("u", [task(state())], {"success": (">=", 0.8)})  # the rules have names
+
+
+@pytest.mark.parametrize("name", ["success", "violations", "trials", "models", "cost_per_task_ci"])
+def test_a_use_case_metric_cannot_take_the_name_of_a_required_one(name):
+    # It fails here and not after the paid runs.
+    with pytest.raises(ValueError, match=name):
+        UseCase("u", [task(state())], metrics={name: len})
 
 
 @pytest.mark.parametrize("margin", [-0.1, float("nan"), float("inf")])

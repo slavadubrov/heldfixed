@@ -1,3 +1,4 @@
+import io
 import json
 import sys
 from pathlib import Path
@@ -6,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from helpers import REFUND, task
 
-from heldfixed import Episode, UseCase, did, run, says
+from heldfixed import Episode, UseCase, did, run, save_run, says, state
 from heldfixed.cli import main
 from heldfixed.runner import EPISODES
 
@@ -85,6 +86,26 @@ def test_compare_takes_an_objective_and_a_margin(runs, capsys):
     assert "cost_per_task is lower" in out
 
 
+def test_summarize_uses_one_k_for_all_harnesses(tmp_path, capsys):
+    uc = UseCase("u", [task(state(), id=t) for t in "ab"])
+    for name, trials in (("old", 4), ("new", 2)):
+        episodes = [Episode(t, name, i, state_ok=True) for t in "ab" for i in range(trials)]
+        save_run(uc, episodes, {"model": "m"}, tmp_path / name)
+    _, out = call(capsys, "summarize", str(tmp_path / "old"), str(tmp_path / "new"))
+    assert out.count("k=2") == 2
+
+
+def test_the_output_is_utf_8_wherever_it_goes(runs, monkeypatch):
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", out)
+    uc = UseCase("u", [task(says("да"))])
+    monkeypatch.setitem(sys.modules, "russian_usecase", SimpleNamespace(USECASE=uc))
+    monkeypatch.setattr("heldfixed.cli.load_runs", lambda *a: {"h": uc.grade([Episode("t", "h")])})
+    main(["digest", runs, "--usecase", "russian_usecase"])
+    out.flush()
+    assert "да" in out.buffer.getvalue().decode()
+
+
 def test_rank_lists_the_places(runs, capsys):
     code, out = call(capsys, "rank", runs, *USECASE, "--metric", "cost_per_task")
     assert code == 0 and "| 1 | workflow |" in out
@@ -136,12 +157,28 @@ def test_lint_fails_on_errors_only(runs, capsys, monkeypatch):
 
 def test_plan_shows_the_tasks_a_difference_needs(runs, capsys):
     code, out = call(capsys, "plan", "--difference", "0.1", "--trials", "3", "10")
-    assert code == 0 and "| 3 | 99 | 297 |" in out and "| 10 | 81 | 810 |" in out
+    assert code == 0 and "| 3 | 108 | 324 |" in out and "| 10 | 86 | 860 |" in out
     _, out = call(capsys, "plan", "--difference", "0.1", *USECASE)
-    assert "| 3 | 99 | 297 | 0.39 |" in out and "Shown by the 16 tasks of 'dev'" in out
+    assert "| 3 | 108 | 324 | 0.48 |" in out and "Shown by the 16 tasks of 'dev'" in out
     assert "support a margin of 0.171 or more" in out
     _, out = call(capsys, "plan", runs, *USECASE, "--difference", "0.1")
     assert "Two runs of one harness end differently on" in out
+
+
+def test_plan_uses_what_a_small_pilot_shows(tmp_path, capsys):
+    # One run per task, and one harness lost the run of a task to its provider.
+    episodes = [
+        Episode(f"t{i}", name, state_ok=i % 2 == 0, infra_error=(name, i) == ("b", 3))
+        for name in "ab"
+        for i in range(8)
+    ]
+    usecase = UseCase("u", [task(state(), id=f"t{i}") for i in range(8)])
+    save_run(usecase, episodes, {"model": "m"}, tmp_path / "pilot")
+    code, out = call(
+        capsys, "plan", str(tmp_path / "pilot"), "--infra", "drop", "--difference", "0.3"
+    )
+    assert code == 0 and "| 3 | 28 | 84 |" in out
+    assert "Two runs of one harness" not in out and "the two harnesses end differently" in out
 
 
 def test_import_saves_runs_that_need_no_use_case(tmp_path, capsys):
@@ -166,6 +203,8 @@ def test_import_saves_runs_that_need_no_use_case(tmp_path, capsys):
         (["summarize", "RUNS"], "use case"),
         (["compare", "RUNS", *USECASE, "--base", "agent", "--candidate", "x"], "agent, guarded"),
         (["summarize", "RUNS", "--usecase", "no_such_module"], "no_such_module"),
+        (["summarize", "RUNS", "--usecase", "./refund_desk.py"], "module:NAME"),
+        (["digest", "RUNS", *USECASE, "--samples", "-1"], "samples"),
         (["summarize", "RUNS", "--usecase", "refund_desk:Desk"], "not a UseCase"),
         (["frontier", "RUNS", *USECASE, "--x", "speed"], "no harness has both"),
         (["lint"], "lint needs"),

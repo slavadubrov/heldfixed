@@ -27,8 +27,8 @@ Each row uses only the rows above it, and modules of its own row.
 | `metrics` | the metrics of one harness, with intervals over tasks |
 | `usecase` | `UseCase`: the tasks and the rules |
 | `runner` | `run`, resume, saved runs, the manifest |
-| `compare` | `compare` and `rank` |
-| `plan`, `lint`, `judges`, `importers` | the size of an evaluation, its mistakes, judges, other tools |
+| `decisions` | `compare` and `rank` |
+| `plan`, `findings`, `judges`, `importers` | the size of an evaluation, `lint`, judges, other tools |
 | `report`, `figures`, `cli` | Markdown, SVG and the command |
 
 ## Choices
@@ -43,13 +43,13 @@ from and nothing to register. The dataclasses hold data and few methods.
 **Actions come from the environment.** `Episode.actions` holds what the environment recorded. A
 check on the agent's own report would grade the report.
 
-**A saved run records what was held fixed.** The manifest stores the model, the settings, and a fingerprint of
-the tasks with the names of their checks. A built-in check has its arguments in its name. Runs whose
-manifests differ cannot be compared.
+**A saved run records what was held fixed.** The manifest stores the model, the settings, and a
+fingerprint of the tasks with the names of their checks. A built-in check has its arguments in its
+name. Runs whose manifests differ cannot be compared.
 
 **No dependencies.** `heldfixed` is installed beside the agent that it tests, so each dependency
 could conflict with one of the agent's. The two candidates were Pydantic and SciPy.
-Data enters in one place, `Episode.from_dict`, which checks it. The statistics need 230 lines. They
+Data enters in one place, `Episode.from_dict`, which checks it. The statistics need 220 lines. They
 were compared with SciPy, statsmodels and NumPy, and differ by less than 3e-12.
 
 **Student's t before the bootstrap.** Most metrics are averages over tasks. For those the t interval
@@ -74,4 +74,5 @@ because the two ask for different work: more tasks, or another harness.
 ## Compatibility
 
 Until version 1.0 a minor version may change the interface, and the changelog says how. A patch
-version does not. Runs that `harness-evals` 0.9 saved load without a change.
+version does not. Runs that `harness-evals` 0.9 saved can be read; for `never_says` see the
+changelog.

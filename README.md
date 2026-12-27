@@ -45,7 +45,7 @@ USECASE = UseCase(
             (did("refund", order="A1"), only("refund", order="A1"), says("refunded")),
         ),
         Task("refund-late", "Refund order A2.", (never("refund"), says("30 days"))),
-        # A decision needs at least 6 tasks, and usually 30 or more.
+        # A decision needs at least 6 tasks, and one on 20 points of success about 50.
     ],
     gates={"violations": ("<=", 0)},  # a broken "never" or "only" rejects the harness
 )
@@ -114,9 +114,10 @@ on it. `--json` prints the result as data.
 
 1. Reject a candidate that misses a gate, breaks a critical rule more often, is less
    successful by more than the margin, or breaks a guardrail such as "at most 2 s slower".
-2. Adopt a candidate that is more successful, or that is cheaper while the tasks rule out a
-   success loss above the margin.
-3. Otherwise the result is inconclusive: keep the base and add tasks.
+2. Adopt a candidate that meets a gate which the base misses, that is more successful, or that
+   is cheaper while the tasks rule out a success loss above the margin.
+3. Otherwise the result is inconclusive: keep the base and add tasks. With fewer than 6 tasks
+   nothing is adopted.
 
 The task is the unit of evidence, not the run: ten runs of one task say little about the
 next task. In simulations where two harnesses are equal, at most about 2% of comparisons

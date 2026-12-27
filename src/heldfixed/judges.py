@@ -22,24 +22,30 @@ def agreement(pairs: Iterable[tuple[Hashable, Hashable]]) -> dict[str, Any]:
     For pass and fail verdicts, a false accept is a run that the judge passed and the
     person failed: the error that lets a bad harness ship. Its rate is the share of the
     runs the person failed. ``kappa`` is Cohen's: agreement beyond what the shares of each
-    verdict give by chance."""
+    verdict give by chance. A judge that could not decide (None) did not pass the run."""
     pairs = list(pairs)
     if not pairs:
         raise ValueError("no labelled pairs")
+    verdicts, labels = {v for v, _ in pairs}, {label for _, label in pairs}
+    if None in labels:
+        raise ValueError("a label of a person is missing; leave that run out")
     n, agree, confusion = len(pairs), sum(v == label for v, label in pairs), Counter(pairs)
     kappa = _kappa(pairs)
+    ci = None if kappa is None else bootstrap(pairs, _kappa)
     out: dict[str, Any] = {
         "n": n,
         "agree": agree,
         **_share("accuracy", agree, n),
         "kappa": kappa,
-        "kappa_ci": None if kappa is None else bootstrap(pairs, _kappa),
-        "confusion": {f"{v} as {label}": c for (v, label), c in sorted(confusion.items(), key=str)},
+        "kappa_ci": ci if ci and ci[0] < ci[1] else None,  # no width without a mistake
+        "confusion": {
+            f"judge {v}, person {label}": c for (v, label), c in sorted(confusion.items(), key=str)
+        },
     }
-    if {x for pair in pairs for x in pair} <= {True, False}:
+    if labels <= {True, False} and verdicts <= {True, False, None}:
         passed = sum(bool(label) for _, label in pairs)
         out["false_accepts"] = confusion[(True, False)]
-        out["false_rejects"] = confusion[(False, True)]
+        out["false_rejects"] = passed - confusion[(True, True)]
         out |= _share("false_accept_rate", out["false_accepts"], n - passed)
         out |= _share("false_reject_rate", out["false_rejects"], passed)
     return out
@@ -79,7 +85,7 @@ def corrected_mean(
         raise ValueError("scores and labels are values from 0 to 1")
     y, f = list(labels.values()), [scores[t] for t in labels]
     rest = [x for t, x in scores.items() if t not in labels]
-    mean, _ = _powered(y, f, rest)
+    mean = min(1.0, max(0.0, _powered(y, f, rest)[0]))
     if not rest:
         ci = mean_interval(y, level=level, bounds=(0.0, 1.0))
         assert ci is not None

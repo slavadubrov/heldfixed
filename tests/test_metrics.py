@@ -118,6 +118,12 @@ def test_custom_metrics_cannot_replace_required_metrics(name):
         summarize(gs, {name: lambda grades: 0.0})
 
 
+def test_a_metric_that_divides_by_zero_is_unknown():
+    _, gs = grades_for({"a": [True], "b": [True]})
+    s = summarize(gs, {"per_refund": lambda grades: 1 / sum(not g.passed for g in grades)})
+    assert s["per_refund"] is None and s["per_refund_ci"] is None
+
+
 def test_a_metric_that_fails_on_some_resamples_has_no_interval():
     _, gs = grades_for({"a": [True, True], "b": [False, False], "c": [False, False]})
 
@@ -186,5 +192,15 @@ def test_pareto_takes_custom_metrics_and_rejects_a_misspelt_one():
     assert pareto(sums, "steps", "success", lower="steps") == ["b"]
     sums["c"] = {"steps": float("nan"), "success": 1.0}
     assert "c" not in pareto(sums, "steps", "success", lower=["steps"])
-    with pytest.raises(ValueError, match="no harness has both"):
+    with pytest.raises(ValueError, match="no harness has cost and success"):
         pareto(sums, "cost", "success")
+
+
+def test_a_frontier_can_have_more_than_two_metrics():
+    sums = {
+        "slow": {"success": 0.9, "cost_per_task": 0.1, "latency_p95": 9.0},
+        "fast": {"success": 0.8, "cost_per_task": 0.2, "latency_p95": 1.0},
+        "worst": {"success": 0.8, "cost_per_task": 0.2, "latency_p95": 2.0},
+    }
+    assert pareto(sums, "cost_per_task", "success") == ["slow"]
+    assert pareto(sums, "cost_per_task", "success", "latency_p95") == ["slow", "fast"]

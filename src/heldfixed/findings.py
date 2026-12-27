@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from itertools import groupby
 from typing import Any
 
-from heldfixed.compare import MIN_UNITS
 from heldfixed.core import Episode, Grade, Task, grade
+from heldfixed.decisions import MIN_UNITS
 from heldfixed.metrics import by_harness, by_task, cluster
 from heldfixed.plan import smallest_margin
 from heldfixed.stats import mean_interval
@@ -208,8 +208,10 @@ def _models(grades: Sequence[Grade], frozen: Mapping[str, Any]) -> Iterator[Find
 
 
 def _same_model(a: str, b: str) -> bool:
-    """Two ids of one model. Either may have a provider before the name and a date after."""
-    a, b = (
-        re.sub(r"[-@]\d{4}-?\d\d-?\d\d$", "", name.lower().replace(":", "/")) for name in (a, b)
-    )
+    """Two ids of one model. Either may have a provider before the name, and one of them a
+    date after it."""
+    date = r"[-@]\d{4}-?\d\d-?\d\d$"
+    a, b = (name.lower().replace(":", "/") for name in (a, b))
+    if not (re.search(date, a) and re.search(date, b)):
+        a, b = re.sub(date, "", a), re.sub(date, "", b)
     return a == b or a.endswith("/" + b) or b.endswith("/" + a)

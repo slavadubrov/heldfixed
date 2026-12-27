@@ -23,6 +23,16 @@ def test_few_labels_give_wide_intervals_even_without_a_mistake():
     a = agreement([(True, True)] * 10 + [(False, False)] * 2)
     assert a["accuracy"] == a["kappa"] == 1.0
     assert a["accuracy_ci"][0] < 0.8 and a["false_accept_rate_ci"][1] > 0.6
+    # Every resample of pairs without a mistake agrees fully too, so it shows no width.
+    assert agreement([(True, True)] * 5 + [(False, False)] * 5)["kappa_ci"] is None
+
+
+def test_an_undecided_judge_accepts_nothing():
+    a = agreement([(True, True), (None, True), (None, False), (False, False)])
+    assert (a["agree"], a["false_accepts"], a["false_rejects"]) == (2, 0, 1)
+    assert a["confusion"]["judge None, person True"] == 1
+    with pytest.raises(ValueError, match="label"):
+        agreement([(True, True), (True, None)])
 
 
 def test_kappa_is_unknown_when_every_label_is_the_same():
@@ -32,7 +42,7 @@ def test_kappa_is_unknown_when_every_label_is_the_same():
 
 def test_grades_other_than_pass_and_fail_have_no_false_accepts():
     a = agreement([("good", "good"), ("good", "poor"), ("poor", "poor")])
-    assert a["agree"] == 2 and a["confusion"]["good as poor"] == 1
+    assert a["agree"] == 2 and a["confusion"]["judge good, person poor"] == 1
     assert "false_accepts" not in a
     with pytest.raises(ValueError, match="no labelled"):
         agreement([])
@@ -69,6 +79,13 @@ def test_a_judge_that_agrees_with_every_label_is_believed():
     mean, (lo, hi) = corrected_mean(judge, person)
     assert mean == pytest.approx(0.8)  # its mean over all 100 tasks
     assert lo < 0.75 and hi > 0.85  # thirty labels do not prove it perfect
+
+
+def test_the_estimate_is_a_possible_score():
+    # The judge gives half points to the labelled tasks and full points to the others.
+    judge = {f"t{i}": 0.5 if i < 4 else 1.0 for i in range(40)} | {"t0": 0.0}
+    mean, (lo, hi) = corrected_mean(judge, {"t0": 0.0, "t1": 1.0, "t2": 1.0, "t3": 1.0})
+    assert mean == 1.0 and 0 <= lo <= hi <= 1
 
 
 def test_a_judge_that_passes_everything_is_ignored():
