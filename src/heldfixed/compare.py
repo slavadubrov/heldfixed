@@ -1,0 +1,465 @@
+"""Compare harnesses on the same tasks and decide: adopt, reject or inconclusive.
+
+docs/decisions.md explains the rules and shows how often they are wrong on simulated runs.
+"""
+
+from __future__ import annotations
+
+import operator
+import statistics
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from itertools import combinations
+from typing import Any
+
+from heldfixed.core import Grade
+from heldfixed.metrics import (
+    LOWER_IS_BETTER,
+    MEANS,
+    PER_RUN,
+    POOLED,
+    Metric,
+    by_cluster,
+    by_task,
+    cluster,
+    mean_metric,
+    summarize,
+    task_values,
+    unmeasured,
+    usual_trials,
+)
+from heldfixed.stats import (
+    ZERO,
+    Interval,
+    bootstrap,
+    fisher_loss,
+    holm,
+    mean_interval,
+    mean_test,
+    permutation_test,
+    signed_ranks,
+)
+from heldfixed.usecase import UseCase
+
+Delta = tuple[float, Interval]  # candidate minus base, and its interval
+Verdict = tuple[str, list[str]]  # adopt, reject or inconclusive, and the reasons
+OPS = {">=": operator.ge, "<=": operator.le}
+# Compared in every comparison, beside success and the use case's metrics and guardrails.
+COMPARED = ("cost_per_task", "latency_p50", "latency_p95", "calls_per_task", "tokens_per_task")
+# With five units that all improve, the Wilcoxon test cannot go below p = 0.06; six reach 0.03.
+MIN_UNITS = 6
+
+
+@dataclass
+class Comparison:
+    base: str
+    candidate: str
+    tasks: int  # tasks with a usable run of both harnesses
+    # Candidate minus base for every compared metric, with a paired interval; None when the
+    # metric is unknown for either harness. Success is always known.
+    deltas: dict[str, Delta | None]
+    better: list[str]  # tasks the candidate passed more often
+    worse: list[str]
+    summaries: dict[str, dict[str, Any]]
+    level: float = 0.95  # the confidence level of every interval in deltas
+    left_out: list[str] = field(default_factory=list)  # tasks that lost every run of one side
+    decision: str = ""  # adopt, reject or inconclusive
+    reasons: list[str] = field(default_factory=list)
+
+    @property
+    def diff(self) -> float:
+        """Candidate success minus base success, averaged over the shared tasks."""
+        return self._success[0]
+
+    @property
+    def ci(self) -> Interval:
+        return self._success[1]
+
+    @property
+    def _success(self) -> Delta:
+        success = self.deltas["success"]
+        assert success is not None
+        return success
+
+
+def gate_failures(summary: Mapping[str, Any], gates: Mapping[str, tuple[str, float]]) -> list[str]:
+    """The absolute bars a harness misses. A metric that cannot be computed misses its
+    bar, and so does a cost bar while any run's cost is unknown."""
+    return list(_missed(summary, gates).values())
+
+
+def _missed(summary: Mapping[str, Any], gates: Mapping[str, tuple[str, float]]) -> dict[str, str]:
+    """Each missed bar's metric, with the reason."""
+    out = {}
+    for metric, (op, limit) in gates.items():
+        v, unpriced = summary.get(metric), summary.get("unknown_cost")
+        if metric.startswith("cost") and unpriced:
+            out[metric] = f"{metric}: cost unknown for {_count(unpriced, 'run')}"
+        elif v is None:
+            out[metric] = f"{metric}: not measured"
+        elif not OPS[op](v, limit):
+            out[metric] = f"{metric} = {v:.4g}, needs {op} {limit:g}"
+    return out
+
+
+def compare(
+    usecase: UseCase,
+    base: Sequence[Grade],
+    candidate: Sequence[Grade],
+    *,
+    step: bool = False,
+    objective: str = "success",
+    level: float = 0.95,
+    seed: int = 0,
+) -> Comparison:
+    """Pair two harnesses task by task and decide whether the candidate replaces the base.
+    Both ran the same tasks, so the difference per task leaves out how hard the task is.
+
+    A release (the default) asks whether the candidate may serve users: it must clear every
+    gate, and be more successful or cheaper and no worse than the margin. ``step=True`` asks
+    whether the candidate is a better base for the next change of an improvement loop: a bar
+    that the base misses too does not reject it, and repeated runs of these tasks decide,
+    not a claim about new ones. ``objective`` names a lower-is-better metric that a step
+    tries to lower while success holds, such as ``cost_per_task``.
+
+    ``level`` is the confidence level. After comparing K candidates with one base, ``1 -
+    0.05 / K`` shows which decisions still hold."""
+    if not 0 < level < 1:
+        raise ValueError("level must be between 0 and 1")
+    usecase.validate()
+    _check_sides(base, candidate)
+    if objective != "success":
+        if not step:
+            raise ValueError("an objective other than success needs step=True")
+        known = [m for m in (*COMPARED, *usecase.guardrails) if m in LOWER_IS_BETTER]
+        if objective not in known or objective == "cost_per_success":
+            raise ValueError(f"objective {objective!r}: use success or one of {sorted(set(known))}")
+    names = (base[0].episode.harness or "base", candidate[0].episode.harness or "candidate")
+    if names[0] == names[1]:  # two versions of one harness
+        names = (f"{names[0]} (base)", f"{names[1]} (candidate)")
+    summaries = {
+        name: summarize(gs, usecase.metrics, seed=seed)
+        for name, gs in zip(names, (base, candidate), strict=True)
+    }
+    pairs = _Pairs(base, candidate)
+    d = pairs.values("success")
+    c = Comparison(
+        base=names[0],
+        candidate=names[1],
+        tasks=len(pairs.tasks),
+        deltas={
+            name: pairs.delta(name, usecase.metrics, level, seed)
+            for name in dict.fromkeys(["success", *COMPARED, *usecase.metrics, *usecase.guardrails])
+        },
+        better=[t for t, x in d.items() if x > ZERO],
+        worse=[t for t, x in d.items() if x < -ZERO],
+        summaries=summaries,
+        level=level,
+        left_out=sorted(by_task(base).keys() - set(pairs.tasks)),
+    )
+    c.decision, c.reasons = _decide(usecase, c, pairs, step, objective)
+    return c
+
+
+def _check_sides(*sides: Sequence[Grade]) -> None:
+    for grades in sides:
+        if len({g.episode.harness for g in grades}) != 1:
+            raise ValueError("each side holds the grades of one harness; split with by_harness()")
+        seen = Counter((g.task.id, g.episode.trial) for g in grades)
+        if twice := [key for key, n in seen.items() if n > 1]:
+            raise ValueError(f"task {twice[0][0]!r}, trial {twice[0][1]} appears twice")
+    tasks = [{g.task.id for g in grades} for grades in sides]
+    if odd := set.union(*tasks) - set.intersection(*tasks):
+        raise ValueError(f"the harnesses must run the same tasks: {', '.join(sorted(odd))}")
+
+
+class _Pairs:
+    """The usable runs of two harnesses on the tasks they share."""
+
+    def __init__(self, base: Sequence[Grade], candidate: Sequence[Grade]) -> None:
+        sides = [by_task(g for g in gs if not g.dropped) for gs in (base, candidate)]
+        self.tasks = sorted(sides[0].keys() & sides[1].keys())
+        if not self.tasks:
+            raise ValueError("no task has a usable run of both harnesses")
+        self.base, self.candidate = ({t: side[t] for t in self.tasks} for side in sides)
+        self.unit = {t: cluster(gs[0]) for t, gs in self.base.items()}
+        self.sides = [
+            [g for gs in side.values() for g in gs] for side in (self.base, self.candidate)
+        ]
+
+    def values(self, name: str) -> dict[str, float]:
+        """Candidate minus base on each task, for one of MEANS; empty when it is unknown."""
+        if name in PER_RUN and any(
+            PER_RUN[name](g.episode) is None for gs in self.sides for g in gs
+        ):
+            return {}
+        k = min(usual_trials(gs) for gs in self.sides)
+        b, c = (task_values(gs, name, k) for gs in self.sides)
+        return {t: c[t] - b[t] for t in self.tasks if t in b and t in c}
+
+    def units(self, tasks: Mapping[str, float]) -> list[str]:
+        return [self.unit[t] for t in tasks]
+
+    def per_unit(self, values: Mapping[str, float]) -> list[float]:
+        """The mean difference of each cluster, for the tests that need independent values."""
+        groups: dict[str, list[float]] = defaultdict(list)
+        for t, x in values.items():
+            groups[self.unit[t]].append(x)
+        return [statistics.fmean(xs) for xs in groups.values()]
+
+    def delta(
+        self, name: str, custom: Mapping[str, Metric], level: float, seed: int
+    ) -> Delta | None:
+        if name in MEANS:
+            d = self.values(name)
+            ci = mean_interval(list(d.values()), level=level, clusters=self.units(d))
+            if ci is None and name not in PER_RUN and d:
+                ci = (-1.0, 1.0)  # one task says nothing about others
+            return (statistics.fmean(d.values()), ci) if ci else None
+        metric = POOLED.get(name) or custom[name]
+        b, c = (metric(gs) for gs in self.sides)
+        if b is None or c is None:
+            return None
+
+        def difference(drawn: list[tuple[list[Grade], list[Grade]]]) -> float | None:
+            b, c = (metric([g for pair in drawn for g in pair[i]]) for i in (0, 1))
+            return None if b is None or c is None else c - b
+
+        groups = [by_cluster(gs) for gs in self.sides]
+        ci = bootstrap(
+            [(groups[0][u], groups[1][u]) for u in groups[0]], difference, level=level, seed=seed
+        )
+        return (c - b, ci) if ci else None
+
+
+def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objective: str) -> Verdict:
+    """The rules both questions share, in order. Without clear evidence, keep the base."""
+    sb, sc = c.summaries.values()
+    missed, base_missed = _missed(sc, usecase.gates), _missed(sb, usecase.gates)
+    if new := [why for m, why in missed.items() if not (step and m in base_missed)]:
+        return "reject", new
+    if sc["violations"] * sb["episodes"] > sb["violations"] * sc["episodes"]:
+        return "reject", [
+            f"more critical violations: {sc['violations']} of {sc['episodes']} runs, against"
+            f" {sb['violations']} of {sb['episodes']}"
+        ]
+    if base_missed and not missed and not step:
+        return "adopt", ["the base misses the bar: " + "; ".join(base_missed.values())]
+    if (n := len(set(pairs.unit.values()))) < MIN_UNITS:
+        what = "tasks" if n == c.tasks else "clusters of tasks"
+        return "inconclusive", [
+            f"{n} {what} are too few for an interval to decide; keep the base and add"
+            f" independent tasks (at least {MIN_UNITS})"
+        ]
+    worse, unsure = _guardrails(usecase, c.deltas, objective)
+    lo, hi = c.ci
+    runs_decide = step and objective == "success"  # the success interval is only reported
+    if hi < -usecase.margin and not runs_decide:
+        worse.insert(0, f"success is lower: {lo:+.3f} to {hi:+.3f}")
+    if worse:
+        return "reject", worse
+    if runs_decide:
+        decision, reasons = _success_step(c, pairs)
+    elif step:
+        decision, reasons = _objective_step(c, objective, usecase.margin)
+    else:
+        decision, reasons = _release(c, pairs, usecase.margin)
+    if decision == "adopt" and unsure:
+        decision = "inconclusive"
+        reasons[0] += ", but a guardrail may break; keep the base"
+    if decision == "inconclusive":
+        reasons += unsure
+    elif decision == "adopt" and missed:
+        reasons.append("still below the bar: " + "; ".join(missed.values()))
+    return decision, reasons
+
+
+def _guardrails(
+    usecase: UseCase, deltas: Mapping[str, Delta | None], objective: str
+) -> tuple[list[str], list[str]]:
+    """The guardrails that are broken and the ones that may be."""
+    broken, unsure = [], []
+    for name, (op, limit) in usecase.guardrails.items():
+        own = name == objective != "success"  # the objective decides its own direction
+        delta = deltas[name]
+        if delta is None:
+            unsure += [] if own else [f"{name} could not be compared"]
+            continue
+        lo, hi = delta[1]
+        near, far = (lo, hi) if op == "<=" else (hi, lo)
+        span = f"{name} changes by {_num(name, lo)} to {_num(name, hi)}"
+        if not OPS[op](near, limit):  # the whole interval is past the limit
+            broken.append(f"{span}, past its limit {op} {limit:+g}")
+        elif not own and not OPS[op](far, limit):
+            unsure.append(f"{span}, which may pass its limit {op} {limit:+g}")
+    return broken, unsure
+
+
+def _release(c: Comparison, pairs: _Pairs, margin: float) -> Verdict:
+    """Adopt a candidate that is more successful, or cheaper and no worse."""
+    lo, hi = c.ci
+    d = pairs.values("success")
+    if lo > 0:
+        up, down, p = signed_ranks(pairs.per_unit(d))
+        if up > down and p <= 1 - c.level:
+            return "adopt", [f"success is higher: {lo:+.3f} to {hi:+.3f}"]
+        return "inconclusive", [
+            f"success is higher on average ({lo:+.3f} to {hi:+.3f}), but the Wilcoxon"
+            f" signed-rank test does not support the gain: {len(c.better)} better,"
+            f" {len(c.worse)} worse, p = {p:.3f}; keep the base"
+        ]
+    cost = c.deltas["cost_per_task"]
+    if cost is None or cost[1][1] >= 0:
+        return "inconclusive", [
+            f"success difference {lo:+.3f} to {hi:+.3f} does not establish a benefit; keep the base"
+        ]
+    cheaper = "cheaper per task ({} to {})".format(*(_num("cost", x) for x in cost[1]))
+    # "No worse" needs a bound on a loss that these tasks may not have shown.
+    bound = mean_interval(
+        list(d.values()), level=c.level, clusters=pairs.units(d), bounds=(-1.0, 1.0)
+    )
+    loss = -bound[0] if bound else 1.0
+    if loss > margin:
+        return "inconclusive", [
+            f"{cheaper}, but {c.tasks} tasks cannot rule out a success loss of {loss:.3f};"
+            f" the margin is {margin:g}; keep the base"
+        ]
+    return "adopt", [
+        f"{cheaper} and no worse: a success loss above {loss:.3f} is ruled out, and the"
+        f" margin is {margin:g}"
+    ]
+
+
+def _success_step(c: Comparison, pairs: _Pairs) -> Verdict:
+    """Adopt a step that raises success by more than repeated runs differ and breaks no
+    task. The question is about these tasks, so the runs decide, not the interval."""
+    runs = [
+        [[g.passed for g in gs] for gs in side.values()] for side in (pairs.base, pairs.candidate)
+    ]
+    broken = sum(fisher_loss(b, r) <= 1 - c.level for b, r in zip(*runs, strict=True))
+    if broken:
+        return "reject", [
+            f"{_count(broken, 'task')} {'fail' if broken > 1 else 'fails'} runs"
+            f" {'they' if broken > 1 else 'it'} passed with the base, by more than run noise"
+            " explains; keep the base"
+        ]
+    lo, hi = c.ci
+    if c.diff <= ZERO:
+        return "inconclusive", [
+            f"success difference {lo:+.3f} to {hi:+.3f} does not establish a benefit; keep the base"
+        ]
+    p = permutation_test(*runs)
+    gain = f"success is higher by {c.diff:+.3f} (interval {lo:+.3f} to {hi:+.3f})"
+    counts = f"{_count(len(c.better), 'task')} better, {len(c.worse)} worse, " + (
+        f"p = {p:.3f}" if p >= 0.001 else "p < 0.001"
+    )
+    if p > 1 - c.level:
+        return "inconclusive", [
+            f"{gain}, but the difference between runs does not support the gain: {counts};"
+            " keep the base"
+        ]
+    return "adopt", [f"{gain}: {counts}"]
+
+
+def _objective_step(c: Comparison, name: str, margin: float) -> Verdict:
+    """Adopt a step that lowers ``name`` while success holds on these tasks."""
+    lo, hi = c.ci
+    if lo < -margin:
+        return "inconclusive", [
+            f"success may be lower by more than {margin:g}: {lo:+.3f} to {hi:+.3f}; keep the base"
+        ]
+    held = f"success holds: {lo:+.3f} to {hi:+.3f}, no lower than -{margin:g}"
+    delta = c.deltas[name]
+    if delta is None:
+        return "inconclusive", [f"{name} could not be compared; keep the base", held]
+    span = f"{_num(name, delta[1][0])} to {_num(name, delta[1][1])}"
+    if delta[1][1] >= 0:
+        return "inconclusive", [
+            f"{name} changes by {span}, which does not establish a decrease; keep the base",
+            held,
+        ]
+    return "adopt", [f"{name} is lower: {span}", held]
+
+
+@dataclass(frozen=True)
+class Rank:
+    """One harness among several. The evidence allows any place from best to worst."""
+
+    harness: str
+    value: float
+    ci: Interval | None
+    best: int
+    worst: int
+    beats: tuple[str, ...]  # the harnesses it is better than, after Holm's adjustment
+
+
+def rank(
+    usecase: UseCase,
+    grades: Mapping[str, Sequence[Grade]],
+    *,
+    metric: str = "success",
+    level: float = 0.95,
+) -> list[Rank]:
+    """Order several harnesses on a metric that averages over tasks, best first.
+
+    Every pair is compared on the tasks both ran. With five harnesses there are ten pairs,
+    and one in twenty differs by chance, so the p-values are adjusted for the number of
+    pairs. The best place of a harness is one plus the number of harnesses that beat it.
+    For success and pass^k, a pair differs when the t-test and the Wilcoxon signed-rank
+    test both say so, as in compare()."""
+    usecase.validate()
+    if metric not in MEANS:
+        raise ValueError(f"rank on one of {', '.join(MEANS)}, not {metric!r}")
+    _check_sides(*grades.values())
+    values: dict[str, tuple[float, Interval | None]] = {}
+    for name, gs in grades.items():
+        runs = [g for g in gs if not g.dropped]
+        if not runs or (metric in PER_RUN and unmeasured(runs, metric)):
+            raise ValueError(f"{metric} is unknown for {name}")
+        value, ci = mean_metric(runs, metric, usual_trials(runs), level=level)
+        values[name] = (value or 0.0, ci)
+    sign = -1 if metric in LOWER_IS_BETTER else 1
+    couples = list(combinations(grades, 2))
+    gains, p_values = [], []
+    for a, b in couples:
+        gain, p = _pair_test(_Pairs(grades[a], grades[b]), metric)
+        gains.append(sign * gain)
+        p_values.append(p)
+    beats: dict[str, list[str]] = {name: [] for name in grades}
+    for (a, b), gain, p in zip(couples, gains, holm(p_values), strict=True):
+        if p <= 1 - level:
+            winner, loser = (b, a) if gain > 0 else (a, b)
+            beats[winner].append(loser)
+    return [
+        Rank(
+            name,
+            *values[name],
+            best=1 + sum(name in lost for lost in beats.values()),
+            worst=len(grades) - len(beats[name]),
+            beats=tuple(beats[name]),
+        )
+        for name in sorted(grades, key=lambda n: -sign * values[n][0])
+    ]
+
+
+def _pair_test(pairs: _Pairs, metric: str) -> tuple[float, float]:
+    """The mean difference, second minus first, and the p-value that it is zero."""
+    d = pairs.values(metric)
+    if len(set(pairs.units(d))) < MIN_UNITS:
+        return 0.0, 1.0
+    gain, p = statistics.fmean(d.values()), mean_test(list(d.values()), pairs.units(d))
+    if metric not in PER_RUN:
+        up, down, ranks_p = signed_ranks(pairs.per_unit(d))
+        p = max(p, ranks_p) if (up - down) * gain > 0 else 1.0
+    return gain, p
+
+
+def _num(name: str, v: float) -> str:
+    if name.startswith("cost"):
+        return f"{v:+.5f}"
+    return f"{v:+.2f}" if name.startswith("latency") else f"{v:+.3f}"
+
+
+def _count(n: int, what: str) -> str:
+    return f"{n} {what}{'s' * (n != 1)}"

@@ -1,0 +1,300 @@
+"""Run harnesses on a use case with everything except the harness held fixed.
+
+An adapter connects one harness to the evaluator: it runs a list of tasks once and returns
+or yields one Episode per task, built from what the environment recorded. The runner
+alternates the harnesses inside each trial, saves every episode as soon as it exists, and
+writes a manifest that says what was held fixed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import warnings
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from copy import deepcopy
+from datetime import UTC, datetime
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any
+
+from heldfixed.core import Episode, Grade, Task
+from heldfixed.metrics import by_harness
+from heldfixed.usecase import UseCase
+
+# (tasks, trial) -> one episode per task. A generator is best: each episode it yields is
+# saved at once, and an error later in the batch does not lose it.
+Adapter = Callable[[list[Task], int], Iterable[Episode]]
+Key = tuple[str, int, str]  # harness, trial, task id
+
+EPISODES, MANIFEST = "episodes.jsonl", "manifest.json"
+
+
+def fingerprint(tasks: Iterable[Task]) -> str:
+    """Hash of task ids, inputs, splits, check names and critical flags. Results compare
+    only when their fingerprints match: a changed check makes a different evaluation."""
+    h = hashlib.sha256()
+    for t in sorted(tasks, key=lambda t: t.id):
+        row = [t.id, t.split, t.input, [(c.name, c.critical) for c in t.checks]]
+        h.update(json.dumps(row, sort_keys=True, default=str).encode())
+    return h.hexdigest()[:16]
+
+
+def run(
+    usecase: UseCase,
+    harnesses: Mapping[str, Adapter],
+    *,
+    trials: int,
+    frozen: Mapping[str, Any],
+    split: str = "dev",
+    out: Path | str | None = None,
+    resume: bool = False,
+) -> list[Episode]:
+    """Run every harness ``trials`` times on the tasks of one split.
+
+    ``frozen`` names what must not change between the harnesses you compare: at least the
+    model, and usually its endpoint and sampling settings. The harness that goes first
+    changes with every trial, so a number of trials that is a multiple of the number of
+    harnesses gives each one every position equally often.
+
+    ``out`` is a folder for the episodes and the manifest. With ``resume=True`` a run that
+    stopped continues there: it runs the tasks that are missing and the ones that ended in
+    an infrastructure error, never one that failed. More trials may be added this way."""
+    if not frozen.get("model"):
+        raise ValueError("frozen must name the model")
+    if type(trials) is not int or trials < 1:
+        raise ValueError("trials must be a positive integer")
+    if not harnesses:
+        raise ValueError("at least one harness is required")
+    if resume and out is None:
+        raise ValueError("resume needs a folder: pass out=")
+    tasks = usecase.split(split)
+    if not tasks:
+        raise ValueError(f"no tasks in split {split!r}")
+    names = list(harnesses)
+    manifest: dict[str, Any] = {
+        "usecase": usecase.name,
+        "usecase_version": usecase.version,
+        "fingerprint": fingerprint(tasks),
+        "split": split,
+        "frozen": dict(frozen),
+        "harnesses": names,
+        "trials": trials,
+        "evaluator": f"heldfixed {version('heldfixed')}",
+        "started": _now(),
+    }
+    done: dict[Key, Episode] = {}
+    folder = None if out is None else Path(out)
+    if folder is not None:
+        done = _open(folder, manifest, resume)
+    warned: set[str] = set()
+    for trial in range(trials):
+        start = trial % len(names)
+        for name in names[start:] + names[:start]:
+            todo = [t for t in tasks if (name, trial, t.id) not in done]
+            for e in _observe(name, harnesses[name], todo, trial, warned) if todo else ():
+                done[name, trial, e.task_id] = e
+                if folder is not None:
+                    with open(folder / EPISODES, "a", encoding="utf-8") as f:
+                        f.write(_line(e))
+    episodes = [done[name, trial, t.id] for trial in range(trials) for name in names for t in tasks]
+    if folder is not None:
+        save(episodes, folder / EPISODES)
+        _replace(folder / MANIFEST, [json.dumps({**manifest, "finished": _now()}, indent=2) + "\n"])
+    return episodes
+
+
+def _open(folder: Path, manifest: dict[str, Any], resume: bool) -> dict[Key, Episode]:
+    """Start a run in ``folder``, or read the finished part of the one that is there."""
+    text = json.dumps(manifest, indent=2) + "\n"  # an unsaveable setup fails here
+    done: dict[Key, Episode] = {}
+    if (folder / MANIFEST).exists():
+        if not resume:
+            raise ValueError(
+                f"{folder} already holds a run; pass resume=True to continue it, or choose"
+                " another folder"
+            )
+        old = read_manifest(folder)
+        comparable(old, manifest)
+        if old["harnesses"] != manifest["harnesses"]:
+            raise ValueError(f"{folder} holds a run of other harnesses: {old['harnesses']}")
+        if old["trials"] > manifest["trials"]:
+            raise ValueError(f"{folder} holds a run of {old['trials']} trials; ask for as many")
+        manifest["started"] = old["started"]
+        manifest["resumed"] = [*old.get("resumed", []), _now()]
+        text = json.dumps(manifest, indent=2) + "\n"
+        path = folder / EPISODES
+        whole = path.read_text(encoding="utf-8") if path.exists() else ""
+        # A line without its end is a write that the interruption cut.
+        kept = _parse(whole[: whole.rfind("\n") + 1], path)
+        done = {(e.harness, e.trial, e.task_id): e for e in kept if not e.infra_error}
+    elif (folder / EPISODES).exists():
+        raise ValueError(f"{folder} holds episodes and no manifest; choose another folder")
+    folder.mkdir(parents=True, exist_ok=True)
+    save(done.values(), folder / EPISODES)
+    _replace(folder / MANIFEST, [text])
+    return done
+
+
+def _observe(
+    name: str, adapter: Adapter, tasks: list[Task], trial: int, warned: set[str]
+) -> Iterator[Episode]:
+    """One clean episode per task. A task that the adapter returned nothing for is recorded
+    as an infrastructure error, not dropped."""
+
+    def call() -> Iterator[Episode]:
+        yield from adapter(deepcopy(tasks), trial)
+
+    waiting = {t.id for t in tasks}
+    results, error = call(), "no episode returned"
+    while True:
+        try:
+            e = next(results)
+        except StopIteration:
+            break
+        except Exception as exc:
+            error = f"adapter raised {exc!r}"[:300]
+            if name not in warned:  # a bug in an adapter must not pass as a low score
+                warned.add(name)
+                warnings.warn(
+                    f"harness {name!r}: {error}; the unfinished tasks of the batch count as"
+                    " infrastructure errors",
+                    stacklevel=3,
+                )
+            break
+        if not isinstance(e, Episode):
+            raise TypeError(f"harness {name!r} returned {e!r}, not an Episode")
+        if e.task_id not in waiting:
+            raise ValueError(
+                f"harness {name!r} returned a second or unrequested episode {e.task_id}"
+            )
+        waiting.remove(e.task_id)
+        yield _clean(e, name, trial)
+    for t in tasks:
+        if t.id in waiting:
+            yield Episode(t.id, name, trial, status="error", infra_error=True, error=error)
+
+
+def _clean(e: Episode, name: str, trial: int) -> Episode:
+    """The episode as load() would return it, so that a result is graded the same before
+    and after it is saved. The adapter may go on changing its own object."""
+    try:
+        return Episode.from_dict(json.loads(_line(e)) | {"harness": name, "trial": trial})
+    except (TypeError, ValueError) as exc:
+        exc.add_note(f"in the episode of harness {name!r}, task {e.task_id!r}")
+        raise
+
+
+def comparable(a: Mapping[str, Any], b: Mapping[str, Any]) -> None:
+    """Raise unless two manifests held the same things fixed."""
+    for key in ("usecase", "usecase_version", "fingerprint", "split", "frozen"):
+        if not a.get(key) or not b.get(key):
+            raise ValueError(f"not comparable: missing {key}")
+        if a[key] != b[key]:
+            raise ValueError(f"not comparable: {key} differs: {a[key]!r} and {b[key]!r}")
+    if not isinstance(a["frozen"], Mapping) or not a["frozen"].get("model"):
+        raise ValueError("not comparable: frozen must name the model")
+
+
+def save(episodes: Iterable[Episode], path: Path | str) -> None:
+    """Write one JSON line per episode. The old file stays until every line is written."""
+    _replace(Path(path), map(_line, episodes))
+
+
+def load(path: Path | str) -> list[Episode]:
+    """The episodes that ``save`` or ``run(..., out=...)`` wrote."""
+    return _parse(Path(path).read_text(encoding="utf-8"), Path(path))
+
+
+def read_manifest(path: Path | str) -> dict[str, Any]:
+    """The manifest of a run: ``path`` is its folder or a file in it."""
+    path = Path(path)
+    path = (path if path.is_dir() else path.parent) / MANIFEST
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{path} is not a JSON object")
+    return manifest
+
+
+def load_runs(usecase: UseCase, *paths: Path | str) -> dict[str, list[Grade]]:
+    """The grades of each harness in saved runs. A path is the folder of a run or an
+    episodes file in it. Raises ValueError unless every run is complete, matches the use
+    case as it is now, and held the same things fixed as the others."""
+    out: dict[str, list[Grade]] = {}
+    first: dict[str, Any] | None = None
+    for path in map(Path, paths):
+        manifest = read_manifest(path)
+        split = manifest.get("split", "")
+        tasks = usecase.split(split)
+        now = {
+            "usecase": usecase.name,
+            "usecase_version": usecase.version,
+            "fingerprint": fingerprint(tasks),
+            "split": split,
+            "frozen": manifest.get("frozen"),
+        }
+        comparable(manifest, now)
+        first = first or manifest
+        comparable(first, manifest)
+        if not manifest.get("finished"):
+            raise ValueError(f"{path}: the run did not finish; continue it with resume=True")
+        file = path / EPISODES if path.is_dir() else path
+        grades = by_harness(usecase.grade(load(file)))
+        if not grades:
+            raise ValueError(f"{file} has no episodes")
+        for name, gs in grades.items():
+            if name in out:  # pooling two versions would hide both
+                raise ValueError(
+                    f"harness {name!r} appears in more than one run; give each version its own"
+                    " name, such as main and candidate"
+                )
+            _check_complete(name, gs, tasks, manifest)
+            out[name] = gs
+    return out
+
+
+def _check_complete(
+    name: str, grades: list[Grade], tasks: Sequence[Task], manifest: Mapping[str, Any]
+) -> None:
+    """Every task of the split has exactly one episode for every trial. An imported run may
+    have fewer attempts of some tasks, but none twice."""
+    seen = Counter((g.task.id, g.episode.trial) for g in grades)
+    if twice := [key for key, n in seen.items() if n > 1]:
+        raise ValueError(f"harness {name!r} has task {twice[0][0]!r}, trial {twice[0][1]} twice")
+    expected = {(t.id, trial) for t in tasks for trial in range(manifest["trials"])}
+    if extra := sorted(seen.keys() - expected):
+        raise ValueError(f"harness {name!r} has a task or trial outside the manifest: {extra[0]}")
+    missing = expected - seen.keys()
+    if missing and not manifest.get("imported"):
+        raise ValueError(f"harness {name!r} is missing {len(missing)} task trials")
+
+
+def _line(e: Episode) -> str:
+    return json.dumps(e.to_dict(), ensure_ascii=False, allow_nan=False) + "\n"
+
+
+def _parse(text: str, path: Path) -> list[Episode]:
+    out = []
+    for i, line in enumerate(text.split("\n"), 1):
+        if line.strip():
+            try:
+                out.append(Episode.from_dict(json.loads(line)))
+            except ValueError as exc:
+                raise ValueError(f"{path}, line {i}: {exc}") from None
+    return out
+
+
+def _replace(path: Path, lines: Iterable[str]) -> None:
+    """Replace a file only after all of it is written."""
+    new = path.with_name(path.name + ".tmp")
+    try:
+        with open(new, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+        new.replace(path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
