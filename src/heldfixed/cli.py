@@ -163,24 +163,21 @@ def _plan(args: argparse.Namespace) -> int:
             between = disagreement(*usable)
             print(f"Runs of the two harnesses end differently on {between:.1%} of tasks.")
     noise = {"rerun": RERUN if rerun is None else rerun, "between": between, "power": args.power}
-    needed = {k: tasks_needed(args.difference, k, **noise) for k in args.trials}
-    print(f"A difference of {args.difference:g} is shown with the chance {args.power:g} by:\n")
-    print(
-        markdown_table(
-            ["Trials", "Independent tasks", "Runs per harness"],
-            [[str(k), str(n), str(n * k)] for k, n in needed.items()],
+    head = ["Trials", "Independent tasks", "Runs per harness"]
+    head += [f"Shown by the {n} tasks of {split!r}" for split, n in splits.items()]
+    rows = []
+    for k in args.trials:
+        needed = tasks_needed(args.difference, k, **noise)
+        shown = (
+            f"{smallest_difference(n, k, **noise):.2f}" if n >= MIN_UNITS else "too few tasks"
+            for n in splits.values()
         )
-    )
+        rows.append([str(k), str(needed), str(needed * k), *shown])
+    print(f"To show a success difference of {args.difference:g} with the chance {args.power:g}:\n")
+    print(markdown_table(head, rows))
     for split, n in splits.items():
-        if n < MIN_UNITS:
-            print(f"\nSplit {split!r} has {n} independent tasks, too few for any interval.")
-            continue
-        shown = [f"{smallest_difference(n, k, **noise):.2f} with {k}" for k in args.trials]
-        print(
-            f"\nThe {n} independent tasks of split {split!r} show a difference of"
-            f" {', '.join(shown)} trials. They cannot support a margin below"
-            f" {smallest_margin(n):.3f}."
-        )
+        if n >= MIN_UNITS:
+            print(f"\nThe tasks of {split!r} support a margin of {smallest_margin(n):.3f} or more.")
     return 0
 
 

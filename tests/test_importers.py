@@ -177,7 +177,7 @@ def sample(sid, epoch, value="C", **changes):
 
 
 def log(folder, name, samples, solver="react", task="gaia", created="2026-12-01", model="m"):
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     header = {
         "version": 2,
         "status": "success",

@@ -1,4 +1,4 @@
-.PHONY: setup format lint types scan test check build
+.PHONY: setup format lint types scan test check build figures
 
 setup:
 	uv sync --locked
@@ -25,3 +25,9 @@ check: lint types scan test
 build:
 	rm -rf dist
 	uv build
+
+figures:
+	rm -rf out/figures
+	uv run --locked python examples/refund_desk.py out/figures > /dev/null
+	cd examples && uv run --locked heldfixed frontier ../out/figures --usecase refund_desk > ../docs/frontier.svg
+	cd examples && uv run --locked heldfixed failures ../out/figures --usecase refund_desk > ../docs/failures.svg

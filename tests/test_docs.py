@@ -1,0 +1,51 @@
+"""The README and the guide show code that runs and commands that exist."""
+
+import re
+import shlex
+from pathlib import Path
+
+import pytest
+from test_importers import log, sample
+
+from heldfixed import Episode
+from heldfixed.cli import _parser
+
+DOCUMENTS = ["README.md", "docs/guide.md"]
+
+
+def blocks(name, language):
+    text = (Path(__file__).parents[1] / name).read_text()
+    found = re.findall(rf"```{language}\n(.*?)```", text, flags=re.S)
+    assert found
+    return "\n".join(found)
+
+
+class Shop:
+    """The test environment that the documents leave to the reader."""
+
+    cost, seconds, model_calls = 0.001, 1.0, 2
+
+    def __init__(self):
+        self.log, self.calls, self.messages = [], [], []
+
+
+@pytest.mark.parametrize("name", DOCUMENTS)
+def test_the_python_runs(name, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    log(tmp_path / "logs" / "today", "one.json", [sample("a", 1)])
+    readers = {
+        "Shop": Shop,
+        "my_agent": lambda text, shop: "It is refunded.",
+        "my_workflow": lambda text, shop: "I can refund it for 30 days.",
+        "workflow": lambda tasks, trial: [Episode(t.id, reply="No.", actions=[]) for t in tasks],
+        "ask_model": lambda text, reply: True,
+    }
+    exec(compile(blocks(name, "python"), name, "exec"), readers)
+
+
+@pytest.mark.parametrize("name", DOCUMENTS)
+def test_the_commands_exist(name):
+    commands = re.findall(r"^heldfixed .*", blocks(name, "bash"), flags=re.M)
+    assert commands
+    for command in commands:
+        _parser().parse_args(shlex.split(command, comments=True)[1:])

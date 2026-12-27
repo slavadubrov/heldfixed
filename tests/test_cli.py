@@ -138,7 +138,8 @@ def test_plan_shows_the_tasks_a_difference_needs(runs, capsys):
     code, out = call(capsys, "plan", "--difference", "0.1", "--trials", "3", "10")
     assert code == 0 and "| 3 | 99 | 297 |" in out and "| 10 | 81 | 810 |" in out
     _, out = call(capsys, "plan", "--difference", "0.1", *USECASE)
-    assert "The 16 independent tasks of split 'dev'" in out and "margin below 0.171" in out
+    assert "| 3 | 99 | 297 | 0.39 |" in out and "Shown by the 16 tasks of 'dev'" in out
+    assert "support a margin of 0.171 or more" in out
     _, out = call(capsys, "plan", runs, *USECASE, "--difference", "0.1")
     assert "Two runs of one harness end differently on" in out
 

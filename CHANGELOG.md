@@ -1,0 +1,52 @@
+# Changelog
+
+## 0.10.0 (unreleased)
+
+The first release as `heldfixed`. The library was called `harness-evals` until version 0.9.1. That
+name on PyPI belongs to another project.
+
+### New
+
+- `lint` finds mistakes in tasks and in runs.
+- `plan` says how many tasks a difference needs, and what the tasks you have can show.
+- `rank` orders several harnesses and gives each one the range of places that the runs allow.
+- `run(..., resume=True)` continues a run that stopped, or adds trials to it.
+- `Task.cluster` marks tasks that are not independent, and every interval respects it.
+- `Task.tags` with `tag_table` and `summarize --by-tag` show success for each kind of task.
+- New checks on the order and the repetition of actions: `only`, `before`, `no_repeats`.
+- `heldfixed import` and `heldfixed.importers` read Harbor jobs and Inspect logs.
+- `corrected_mean` corrects a judge with a person's labels. `agreement` has intervals.
+- `UseCase(infra="drop")` leaves infrastructure errors out of the rates.
+- Exit codes and `--json` for builds.
+
+### Changed decisions
+
+- **More runs no longer lower the chance to adopt a real gain.** The rule for higher success used the Wilcoxon signed-rank
+  test, which ranks the differences. With more runs per task, more tasks differ a little by chance,
+  and the test ranks them too. In a simulation with 100 tasks, where one task in ten goes
+  from never to always passing, the old rule adopted 81% of the candidates with 3 runs per task and
+  64% with 10. The new rule uses a sign-flip test of the mean. It adopts 81% and 94%.
+- **"Cheaper and no worse" needs enough tasks.** The old rule accepted a candidate when the observed
+  loss was small. The new one asks what loss the tasks can rule out: 20 tasks support a margin of
+  0.14 or more, 100 tasks 0.03.
+- **Intervals are wider with few tasks.** A mean over tasks has Student's t interval in place of a
+  bootstrap. The interval of a success rate is never 1 to 1.
+
+### Moving from harness-evals 0.9
+
+Replace the import `harness_evals` with `heldfixed`, and the command `harness-evals` with
+`heldfixed`. Saved runs load without a change.
+
+| harness-evals 0.9 | heldfixed 0.10 |
+| --- | --- |
+| `Episode()` has `actions=[]` | `actions=None`, which means "not recorded"; pass `[]` when the harness did nothing |
+| `table(summaries, extra=[...])` | `table(summaries)`; your own metrics appear by themselves |
+| `digest(USECASE, grades)`, `failure_map_svg(USECASE, grades)` | the same without the use case |
+| `frontier_svg`, `failure_map_svg` at the top level | in `heldfixed.figures` |
+| `failures`, `pareto`, `pass_hat_k`, `pass_at_k` at the top level | in `heldfixed.metrics` |
+| `fingerprint`, `comparable`, `load`, `save` at the top level | in `heldfixed.runner` |
+| `gate_failures`, `grade` at the top level | in `heldfixed.compare`, `heldfixed.core` |
+| `decide`, `sign_test`, `wilcoxon_test`, `run_permutation_test` | removed; `compare` decides |
+| the command takes `runs/today/episodes.jsonl` | it takes the folder `runs/today`; the file works too |
+| the command needs no manifest for `summarize` | every command needs the manifest |
+| `compare` exits with 0 for every decision | 0 adopt, 10 reject, 11 inconclusive |
