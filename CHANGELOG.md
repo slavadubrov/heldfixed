@@ -1,9 +1,6 @@
 # Changelog
 
-## 0.10.0 (unreleased)
-
-The first release as `heldfixed`. The library was called `harness-evals` until version 0.9.1. That
-name on PyPI belongs to another project.
+## Unreleased
 
 ### Saved runs
 
@@ -11,6 +8,11 @@ name on PyPI belongs to another project.
   Reimport older Harbor and Inspect logs before comparing them with new imports.
 - Reject invalid episode fields and harness names absent from the manifest.
 - Use unique temporary files so saving a run leaves existing `.tmp` files alone.
+
+## 0.10.0 (2026-12-28)
+
+The first release as `heldfixed`. The library was called `harness-evals` until version 0.9.1. That
+name on PyPI belongs to another project.
 
 ### New
 
