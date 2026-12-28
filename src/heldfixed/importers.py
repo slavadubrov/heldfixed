@@ -5,6 +5,9 @@ save_run() takes: ``save_run(*from_harbor("jobs/today"), out="runs/today")``. Th
 has one check per task, the score of the tool. To check more, such as actions that must
 never happen, grade the episodes with a UseCase of your own.
 
+The comparison records the passing threshold and the scorer that supplied each task's
+score, even when the tool picked the scorer automatically.
+
 One name must mean one harness: two versions or two settings of an agent are refused, until
 you import each one alone and name it with ``harness``. A change that the tool did not record,
 such as an edited prompt file, cannot be seen here.
@@ -54,6 +57,7 @@ class _Run(NamedTuple):
     commit: str | None  # of the code that ran
     task: Task
     episode: Episode
+    score: str | None  # resolved reward or scorer name, if the trial was graded
 
 
 def from_harbor(
@@ -89,7 +93,7 @@ def from_harbor(
                     f"it is the same run as {runs[key].file}, graded again or copied; import one"
                     " of the two alone"
                 )
-            e = _harbor_episode(r, score, passing)
+            e, selected = _harbor_episode(r, score, passing)
             e.harness = harness or r["agent_info"]["name"]
             provider = (r["agent_info"].get("model_info") or {}).get("provider")
             held = {"model": _harbor_model(r), "provider": provider}
@@ -97,8 +101,8 @@ def from_harbor(
             tags = (r["source"],) if r.get("source") else ()
             task = Task(e.task_id, {"checksum": r["task_checksum"]}, (state(),), tags=tags)
             started = (_when(r.get("started_at")), len(runs))
-            runs[key] = _Run(file, started, held, _harbor_settings(r), {}, None, task, e)
-    return _collect("harbor", list(runs.values()), model, path)
+            runs[key] = _Run(file, started, held, _harbor_settings(r), {}, None, task, e, selected)
+    return _collect("harbor", list(runs.values()), model, path, passing)
 
 
 def _harbor_settings(r: Mapping[str, Any]) -> dict[str, Any]:
@@ -120,17 +124,20 @@ def _harbor_model(r: Mapping[str, Any]) -> str:
     return (r["agent_info"].get("model_info") or {}).get("name") or "unknown"
 
 
-def _harbor_episode(r: Mapping[str, Any], score: str | None, passing: float) -> Episode:
+def _harbor_episode(
+    r: Mapping[str, Any], score: str | None, passing: float
+) -> tuple[Episode, str | None]:
     steps = r.get("step_results") or []
     parts = [r] if r.get("agent_result") else steps
     used = [p.get("agent_result") or {} for p in parts]
     raised = [x["exception_info"] for x in (r, *steps) if x.get("exception_info")]
     rewards = (r.get("verifier_result") or {}).get("rewards") or {}
     valid = r.get("reward_valid", bool(rewards))
+    selected, value = _choose(rewards, score, "reward") if valid else (score, None)
     e = Episode(
         task_id=r["task_name"],
         status=raised[0]["exception_type"] if raised else "completed",
-        state_ok=_passes(_choose(rewards, score, "reward")[1], passing) if valid else None,
+        state_ok=_passes(value, passing),
         cost_usd=_total(u.get("cost_usd") for u in used),
         latency_s=_total(_seconds(p.get("agent_execution")) for p in parts),
         input_tokens=_total(u.get("n_input_tokens") for u in used),
@@ -142,7 +149,7 @@ def _harbor_episode(r: Mapping[str, Any], score: str | None, passing: float) -> 
     if not valid:
         why = raised[0] if raised else {"exception_type": "no reward", "exception_message": ""}
         e.error = f"{why['exception_type']}: {why['exception_message']}"[:300]
-    return e
+    return e, selected
 
 
 def from_inspect(
@@ -175,14 +182,16 @@ def from_inspect(
                 # and runs the others again. A log that was scored again has the same time.
                 key = (log["eval"].get("task_id") or file, s["id"], s["epoch"])
                 old = runs.setdefault(key, run)
-                if old.started == run.started and old.episode.state_ok != run.episode.state_ok:
+                if old.started == run.started and (
+                    old.episode.state_ok != run.episode.state_ok or old.score != run.score
+                ):
                     raise ValueError(
                         f"sample {s['id']!r} has another score in {old.file}; import one of the"
                         " two logs alone"
                     )
                 if old.started < run.started:
                     runs[key] = run
-    return _collect("inspect", list(runs.values()), model, path)
+    return _collect("inspect", list(runs.values()), model, path, passing)
 
 
 def _inspect_samples(file: Path) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
@@ -231,7 +240,7 @@ def _inspect_run(
         results = (log.get("results") or {}).get("scores") or []
         scores = dict.fromkeys(x["scorer"] for x in results if "scorer" in x)
         scores |= {name: v["value"] for name, v in (s.get("scores") or {}).items()}
-        limits["score"], value = _choose(scores, score, "")
+        score, value = _choose(scores, score, "")
         e.state_ok = _passes(value, passing)
     called = {**(spec.get("model_generate_config") or {}), **(plan.get("config") or {})}
     held = {"model": spec["model"], "base_url": spec.get("model_base_url")}
@@ -248,7 +257,7 @@ def _inspect_run(
     task = Task(e.task_id, asked, (state(),), tags=(spec["task"],))
     started = (_when(spec.get("created")), s["epoch"])
     commit = (spec.get("revision") or {}).get("commit")
-    return _Run(file, started, held, settings, limits, commit, task, e)
+    return _Run(file, started, held, settings, limits, commit, task, e, score)
 
 
 def _inspect_episode(s: Mapping[str, Any]) -> Episode:
@@ -357,7 +366,24 @@ def _seconds(timing: Mapping[str, str] | None) -> float | None:
     return _when(timing["finished_at"]) - _when(timing["started_at"])
 
 
-def _collect(tool: str, runs: list[_Run], model: str | None, path: Path | str) -> Imported:
+def _scorer(runs: list[_Run]) -> str | dict[str, str | None] | None:
+    """All trials and harnesses must use the same scorer for a given task."""
+    by_task: dict[str, str | None] = {}
+    for run in runs:
+        task = run.task.id
+        previous = by_task.get(task)
+        if previous is not None and run.score is not None and previous != run.score:
+            raise ValueError(
+                f"{run.episode.harness!r} ran with different settings (score) for task {task!r}"
+            )
+        by_task[task] = run.score if run.score is not None else previous
+    names = set(by_task.values())
+    return names.pop() if len(names) == 1 else by_task
+
+
+def _collect(
+    tool: str, runs: list[_Run], model: str | None, path: Path | str, passing: float
+) -> Imported:
     models = sorted({run.model["model"] for run in runs})
     if model is None and len(models) > 1:
         raise ValueError(f"{path} has several models, choose one with model=: {', '.join(models)}")
@@ -396,7 +422,9 @@ def _collect(tool: str, runs: list[_Run], model: str | None, path: Path | str) -
         trials[e.harness, e.task_id] += 1
     episodes = sorted((r.episode for r in runs), key=lambda e: (e.task_id, e.harness, e.trial))
     usecase = UseCase(tool, [tasks[t] for t in sorted(tasks)])
-    return usecase, episodes, {k: v for k, v in runs[0].model.items() if v is not None}
+    frozen = {k: v for k, v in runs[0].model.items() if v is not None}
+    frozen.update(score=_scorer(runs), passing=passing)
+    return usecase, episodes, frozen
 
 
 def _differ(settings: Iterable[Mapping[str, Any]]) -> str:

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 246" role="img" aria-labelledby="title description">
+  <title id="title">How heldfixed compares two harnesses</title>
+  <desc id="description">Run the same tasks and model with two harnesses. Grade every trial against the same rules. Compare success, cost and uncertainty before choosing whether to adopt the candidate.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 6 3 0 6Z" fill="#546779"/></marker>
+  </defs>
+  <rect width="920" height="246" rx="14" fill="#f3f6f9"/>
+  <g font-family="system-ui, sans-serif" fill="#172d43">
+    <text x="26" y="34" font-size="19" font-weight="700">Does the new harness improve the result?</text>
+    <g fill="#fff" stroke="#bccbd7">
+      <rect x="26" y="86" width="172" height="94" rx="9"/>
+      <rect x="255" y="53" width="176" height="66" rx="9" stroke="#3570b0"/>
+      <rect x="255" y="147" width="176" height="66" rx="9" stroke="#14836a"/>
+      <rect x="486" y="86" width="172" height="94" rx="9"/>
+      <rect x="707" y="86" width="187" height="94" rx="9" fill="#183750" stroke="#183750"/>
+    </g>
+    <g fill="none" stroke="#546779" stroke-width="2" marker-end="url(#arrow)">
+      <path d="M198 133H224V86H251"/><path d="M198 133H224V180H251"/>
+      <path d="M431 86H457V121H482"/><path d="M431 180H457V145H482"/>
+      <path d="M658 133H703"/>
+    </g>
+    <g text-anchor="middle" font-size="14">
+      <g font-size="16" font-weight="650">
+        <text x="112" y="113">Same inputs</text>
+        <text x="343" y="80" fill="#255990">Current harness</text>
+        <text x="343" y="174" fill="#116954">New harness</text>
+        <text x="572" y="113">Grade each trial</text>
+        <text x="800" y="113" fill="#fff">Compare results</text>
+      </g>
+      <text x="112" y="139">Tasks, model</text><text x="112" y="159">and trial count</text>
+      <text x="343" y="102">Record actions</text><text x="343" y="196">Record actions</text>
+      <text x="572" y="139">Success, cost,</text><text x="572" y="159">latency and rules</text>
+      <g fill="#e1f1ff"><text x="800" y="139">Adopt, reject</text><text x="800" y="159">or inconclusive</text></g>
+    </g>
+  </g>
+</svg>

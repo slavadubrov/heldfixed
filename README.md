@@ -17,6 +17,19 @@ inconclusive.
   [Harbor](https://harborframework.com) or [Inspect](https://inspect.aisi.org.uk) does, and
   `heldfixed` reads their results.
 
+![How heldfixed grades repeated trials and compares two harnesses](docs/workflow.svg)
+
+## Run the offline example
+
+From a checkout with uv and Make installed, run the simulated refund desk.
+
+```bash
+make setup
+uv run --locked python examples/refund_desk.py
+```
+
+The example compares three harnesses on 16 tasks with six trials each. It needs no API key.
+
 | Which harness to pick | Where each one fails |
 | --- | --- |
 | ![Success against cost per task for three harnesses, with intervals](https://raw.githubusercontent.com/slavadubrov/heldfixed/main/docs/frontier.svg) | ![Sixteen tasks in rows and the checks in columns, one panel for each harness](https://raw.githubusercontent.com/slavadubrov/heldfixed/main/docs/failures.svg) |
@@ -106,6 +119,10 @@ heldfixed rank runs/today --usecase my_tasks             # several harnesses at 
 heldfixed digest runs/today --usecase my_tasks           # what failed, with an example
 heldfixed import harbor jobs/today --out runs/today      # or: import inspect logs/today
 ```
+
+Harbor and Inspect imports record the scorer and passing threshold. Reimport older
+results from the original logs before comparing them with new imports. Only load
+trusted Python modules with `--usecase`.
 
 `compare` exits with 0 for adopt, 10 for reject and 11 for inconclusive, so a build can act
 on it. `--json` prints the result as data.

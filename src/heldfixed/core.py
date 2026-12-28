@@ -82,23 +82,35 @@ class Episode:
                 raise ValueError(f"{where}: actions need a name and args ({exc})") from None
         values: dict[str, Any] = {**record, "actions": actions}
         e = cls(**values)
-        if not isinstance(e.models, list | tuple):
-            raise ValueError(f"{where}: models is {e.models!r}, not a list")
-        if not isinstance(e.reply, str | None):
-            raise ValueError(f"{where}: reply is {e.reply!r}; use text, or None if unknown")
-        for name, v in {"state_ok": e.state_ok, **e.judgements}.items():
+        e._validate_fields(where)
+        e._validate_measurements(where)
+        return e
+
+    def _validate_fields(self, where: str) -> None:
+        if not isinstance(self.models, list | tuple):
+            raise ValueError(f"{where}: models is {self.models!r}, not a list")
+        if not isinstance(self.reply, str | None):
+            raise ValueError(f"{where}: reply is {self.reply!r}; use text, or None if unknown")
+        if not isinstance(self.infra_error, bool):
+            raise ValueError(f"{where}: infra_error is {self.infra_error!r}; use True or False")
+        if not isinstance(self.judgements, dict):
+            raise ValueError(f"{where}: judgements must be a JSON object")
+        if not isinstance(self.extra, dict):
+            raise ValueError(f"{where}: extra must be a JSON object")
+        for name, v in (("state_ok", self.state_ok), *self.judgements.items()):
             if not isinstance(v, bool | None):
                 raise ValueError(f"{where}: {name} is {v!r}; use True, False or None")
-        if type(e.trial) is not int or e.trial < 0:
-            raise ValueError(f"{where}: trial is {e.trial!r}, not a whole number from 0")
+
+    def _validate_measurements(self, where: str) -> None:
+        if type(self.trial) is not int or self.trial < 0:
+            raise ValueError(f"{where}: trial is {self.trial!r}, not a whole number from 0")
         for name in ("cost_usd", "latency_s", "input_tokens", "output_tokens", "model_calls"):
-            v = getattr(e, name)
+            v = getattr(self, name)
             number = isinstance(v, int | float) and not isinstance(v, bool)
             if v is not None and not (number and isfinite(v) and v >= 0):
                 raise ValueError(
                     f"{where}: {name} is {v!r}; use a number from 0, or None if unknown"
                 )
-        return e
 
 
 @dataclass(frozen=True)
