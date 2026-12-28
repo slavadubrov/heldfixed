@@ -366,19 +366,19 @@ def _seconds(timing: Mapping[str, str] | None) -> float | None:
     return _when(timing["finished_at"]) - _when(timing["started_at"])
 
 
-def _scorer(runs: list[_Run]) -> str | dict[str, str | None] | None:
-    """All trials and harnesses must use the same scorer for a given task."""
-    by_task: dict[str, str | None] = {}
+def _scorer(runs: list[_Run]) -> str | dict[str, str] | None:
+    """The scorer, or the scorer of each task where they differ. All trials and harnesses must
+    use the same one for a given task. A task that no trial graded is left out: a harness whose
+    environment did not start was not scored in another way."""
+    by_task: dict[str, str] = {}
     for run in runs:
         task = run.task.id
-        previous = by_task.get(task)
-        if previous is not None and run.score is not None and previous != run.score:
+        if run.score is not None and by_task.setdefault(task, run.score) != run.score:
             raise ValueError(
                 f"{run.episode.harness!r} ran with different settings (score) for task {task!r}"
             )
-        by_task[task] = run.score if run.score is not None else previous
     names = set(by_task.values())
-    return names.pop() if len(names) == 1 else by_task
+    return by_task if len(names) > 1 else next(iter(names), None)
 
 
 def _collect(

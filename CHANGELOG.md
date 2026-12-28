@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.10.1 (2026-12-28)
 
 ### Saved runs
 
-- Compare imported results only when the scorers and passing thresholds match.
-  Reimport older Harbor and Inspect logs before comparing them with new imports.
+- Compare imported results only when the scorers and passing thresholds match. Version 0.10.0 did
+  not check this: with a lower `--passing` for the candidate, or another reward, `compare` could
+  adopt a harness that is no better. Results that were imported with 0.10.0 must be imported again
+  before you compare them with new imports.
 - Reject invalid episode fields and harness names absent from the manifest.
 - Use unique temporary files so saving a run leaves existing `.tmp` files alone.
 

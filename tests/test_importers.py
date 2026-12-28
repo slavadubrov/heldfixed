@@ -558,6 +558,16 @@ def test_harbor_requires_one_reward_per_task_across_harnesses(tmp_path):
         from_harbor(tmp_path)
 
 
+def test_a_task_that_no_trial_graded_does_not_change_the_scorer(tmp_path):
+    ungraded = {"verifier_result": None, **exception("EnvironmentStartTimeoutError")}
+    for name, changes in (("old", {}), ("new", ungraded)):
+        trial(tmp_path / "jobs" / name, "a", 1)
+        trial(tmp_path / "jobs" / name, "b", 1, **changes)
+        save_run(*from_harbor(tmp_path / "jobs" / name, harness=name), out=tmp_path / name)
+    runs = load_runs(saved_usecase(tmp_path / "old"), tmp_path / "old", tmp_path / "new")
+    assert list(runs) == ["old", "new"]
+
+
 def test_imported_runs_are_saved_and_compared_without_a_use_case(tmp_path):
     for name, reward in (("old", 0.0), ("new", 1.0)):
         for n in range(8):

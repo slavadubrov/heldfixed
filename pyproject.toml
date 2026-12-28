@@ -1,6 +1,6 @@
 [project]
 name = "heldfixed"
-version = "0.10.0"
+version = "0.10.1"
 description = "Evaluate an agent harness with the model held fixed: check the tasks, repeat the runs, compare with intervals, decide."
 readme = "README.md"
 license = "MIT"

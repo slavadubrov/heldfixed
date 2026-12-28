@@ -17,7 +17,7 @@ inconclusive.
   [Harbor](https://harborframework.com) or [Inspect](https://inspect.aisi.org.uk) does, and
   `heldfixed` reads their results.
 
-![How heldfixed grades repeated trials and compares two harnesses](docs/workflow.svg)
+![How heldfixed grades repeated trials and compares two harnesses](https://raw.githubusercontent.com/slavadubrov/heldfixed/main/docs/workflow.svg)
 
 ## Run the offline example
 

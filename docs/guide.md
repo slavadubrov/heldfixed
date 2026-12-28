@@ -291,8 +291,8 @@ heldfixed compare runs/old runs/new --base old --candidate new --margin 0.1
 Imported runs need no use case: their one check is the score of the tool. `--score` selects one
 of several rewards or scorers, and `--passing` sets the lowest score that passes.
 
-- The model, its provider and its settings are what was held fixed. Runs that differ in them
-  cannot be imported together or compared.
+- The model, its provider, its settings, the scorer and the passing score are what was held
+  fixed. Runs that differ in them cannot be imported together or compared.
 - Two versions or two settings of one agent are two harnesses. Arguments, environment
   variables, instructions and limits are such settings. Import each harness alone, and name it
   with `--harness`.
