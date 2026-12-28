@@ -49,3 +49,9 @@ def test_the_commands_exist(name):
     assert commands
     for command in commands:
         _parser().parse_args(shlex.split(command, comments=True)[1:])
+
+
+def test_the_readme_has_no_relative_links():
+    """PyPI shows the README without the files beside it."""
+    text = (Path(__file__).parents[1] / "README.md").read_text()
+    assert re.findall(r"\]\((?!https?://|#)[^)]*\)", text) == []
