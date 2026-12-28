@@ -6,7 +6,7 @@ import pytest
 
 from heldfixed import compare, load_runs, save_run
 from heldfixed.importers import from_harbor, from_inspect
-from heldfixed.runner import saved_usecase
+from heldfixed.runner import comparable, read_manifest, saved_usecase
 
 # -- Harbor ---------------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ def test_harbor_trials_become_episodes(tmp_path):
     e = episodes[0]
     assert (e.cost_usd, e.latency_s, e.input_tokens, e.output_tokens) == (0.25, 30.5, 1000, 50)
     assert e.models == ["gpt-5.6"] and e.status == "completed" and e.actions is None
-    assert frozen == {"model": "gpt-5.6", "provider": "openai"}
+    assert frozen == {"model": "gpt-5.6", "provider": "openai", "score": "reward", "passing": 1.0}
     assert [t.id for t in usecase.tasks] == ["a", "b"] and usecase.tasks[0].tags == (
         "terminal-bench",
     )
@@ -302,7 +302,7 @@ def test_inspect_samples_become_episodes(tmp_path, name):
     assert (e.model_calls, e.input_tokens, e.output_tokens) == (2, 30, 4)
     assert e.cost_usd == pytest.approx(0.02) and e.latency_s == 1.5 and e.reply == "answer 1"
     assert [(a.name, a.args) for a in e.actions] == [("search", {"q": "42"})]
-    assert e.models == ["m"] and frozen == {"model": "m"}
+    assert e.models == ["m"] and frozen == {"model": "m", "score": "match", "passing": 1.0}
     assert usecase.tasks[0].tags == ("gaia",)
 
 
@@ -354,7 +354,12 @@ def test_the_settings_of_the_model_are_held_fixed_and_those_of_the_solver_are_th
     log(tmp_path / "cold", "a.json", [sample("a", 1)], **cold)
     hot = {"model_generate_config": {"temperature": 1.0}, "model_base_url": "http://localhost"}
     log(tmp_path / "hot", "b.json", [sample("a", 1)], **hot)
-    assert from_inspect(tmp_path / "cold")[2] == {"model": "m", "temperature": 0.0}
+    assert from_inspect(tmp_path / "cold")[2] == {
+        "model": "m",
+        "temperature": 0.0,
+        "score": "match",
+        "passing": 1.0,
+    }
     with pytest.raises(ValueError, match=r"held fixed \(base_url, temperature\)"):
         from_inspect(tmp_path)
     for style in ("short", "long"):
@@ -399,7 +404,12 @@ def test_logging_and_concurrency_may_differ_between_trials(tmp_path):
 @pytest.mark.parametrize("name", ["model_args", "model_roles"])
 def test_the_arguments_and_the_helpers_of_the_model_are_held_fixed(tmp_path, name):
     log(tmp_path, "a.json", [sample("a", 1)], **{name: {"critic": "small"}})
-    assert from_inspect(tmp_path)[2] == {"model": "m", name: {"critic": "small"}}
+    assert from_inspect(tmp_path)[2] == {
+        "model": "m",
+        name: {"critic": "small"},
+        "score": "match",
+        "passing": 1.0,
+    }
     log(tmp_path, "b.json", [sample("a", 1)], **{name: {"critic": "large"}})
     with pytest.raises(ValueError, match=rf"held fixed \({name}\)"):
         from_inspect(tmp_path)
@@ -509,6 +519,43 @@ def test_a_log_without_scores_says_so(tmp_path):
 
 
 # -- saving runs that were made elsewhere ---------------------------------------------------
+
+
+@pytest.mark.parametrize("read", [from_harbor, from_inspect])
+def test_imported_scores_and_thresholds_must_match(tmp_path, read):
+    source = tmp_path / "source"
+    if read is from_harbor:
+        trial(source, "a", 1, verifier_result={"rewards": {"quality": 0.5}})
+    else:
+        log(source, "a.json", [sample("a", 1, scores={"quality": {"value": "P"}})])
+
+    def saved(name, **options):
+        dest = tmp_path / name
+        save_run(*read(source, **options), out=dest)
+        return read_manifest(dest)
+
+    inferred = saved("implicit")
+    assert inferred["frozen"]["score"] == "quality"
+    comparable(inferred, saved("explicit", score="quality", passing=1.0))
+    with pytest.raises(ValueError, match="not comparable: frozen differs"):
+        comparable(inferred, saved("lower", passing=0.5))
+
+    if read is from_harbor:
+        trial(tmp_path / "other", "a", 1, verifier_result={"rewards": {"style": 0.5}})
+    else:
+        log(tmp_path / "other", "a.json", [sample("a", 1, scores={"style": {"value": "P"}})])
+    source = tmp_path / "other"
+    with pytest.raises(ValueError, match="not comparable: frozen differs"):
+        comparable(inferred, saved("style"))
+
+
+def test_harbor_requires_one_reward_per_task_across_harnesses(tmp_path):
+    trial(tmp_path, "a", 1, verifier_result={"rewards": {"quality": 0.5}})
+    trial(tmp_path, "b", 1, verifier_result={"rewards": {"style": 0.5}})
+    assert from_harbor(tmp_path)[2]["score"] == {"a": "quality", "b": "style"}
+    trial(tmp_path, "a", 2, verifier_result={"rewards": {"style": 0.5}}, **agent("other"))
+    with pytest.raises(ValueError, match="score"):
+        from_harbor(tmp_path)
 
 
 def test_imported_runs_are_saved_and_compared_without_a_use_case(tmp_path):

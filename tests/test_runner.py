@@ -26,9 +26,51 @@ from heldfixed import (
     says,
     state,
 )
-from heldfixed.runner import RAISED, comparable, fingerprint, load, read_manifest, save
+from heldfixed.runner import RAISED, _replace, comparable, fingerprint, load, read_manifest, save
 
 FROZEN = {"model": "m"}
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_replace_leaves_existing_temporary_name_alone(tmp_path, linked):
+    path = tmp_path / "manifest.json"
+    old_name = tmp_path / "manifest.json.tmp"
+    if linked:
+        old_name.symlink_to(tmp_path / "unrelated")
+    old_name.write_text("keep")
+    _replace(path, ["complete"])
+    assert path.read_text() == "complete"
+    assert not path.is_symlink()
+    assert old_name.read_text() == "keep"
+    assert old_name.is_symlink() == linked
+
+
+def test_replace_uses_a_separate_file_for_each_writer(tmp_path):
+    path = tmp_path / "episodes.jsonl"
+
+    def lines():
+        yield "first "
+        _replace(path, ["other writer"])
+        assert path.read_text() == "other writer"
+        yield "writer"
+
+    _replace(path, lines())
+    assert path.read_text() == "first writer"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_replace_preserves_original_on_sync_error(tmp_path, monkeypatch):
+    path = tmp_path / "manifest.json"
+    path.write_text("original")
+
+    def fail_sync(fd):
+        raise OSError("sync failed")
+
+    monkeypatch.setattr(os, "fsync", fail_sync)
+    with pytest.raises(OSError, match="sync failed"):
+        _replace(path, ["partial"])
+    assert path.read_text() == "original"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def passing(tasks, trial):
@@ -386,6 +428,24 @@ def test_a_failed_save_keeps_the_previous_file(tmp_path):
     assert list(tmp_path.iterdir()) == [path]
 
 
+@pytest.mark.parametrize(
+    "fields, name",
+    [
+        ({"infra_error": "false"}, "infra_error"),
+        ({"infra_error": 1}, "infra_error"),
+        ({"judgements": None}, "judgements"),
+        ({"extra": []}, "extra"),
+        ({"state_ok": "yes", "judgements": {"state_ok": True}}, "state_ok"),
+    ],
+)
+def test_load_names_invalid_episode_fields_and_their_line(tmp_path, fields, name):
+    path = tmp_path / "episodes.jsonl"
+    record = json.dumps({"task_id": "t", **fields})
+    path.write_text('{"task_id": "t"}\n' + record + "\n")
+    with pytest.raises(ValueError, match=rf"episodes\.jsonl, line 2: .*{name}"):
+        load(path)
+
+
 def test_load_names_the_line_it_cannot_read(tmp_path):
     path = tmp_path / "episodes.jsonl"
     path.write_text('{"task_id": "t"}\n{"task_id": "t", "cost_usd": -1}\n')
@@ -510,6 +570,14 @@ def test_saved_runs_come_back_graded_by_harness(tmp_path):
     a, b = saved(tmp_path, "a", uc), saved(tmp_path, "b", uc)
     runs = load_runs(uc, a, b / "episodes.jsonl")
     assert {h: len(gs) for h, gs in runs.items()} == {"a": 4, "b": 4}
+
+
+def test_saved_runs_reject_a_complete_harness_missing_from_the_manifest(tmp_path):
+    uc = cases(2)
+    a, b = saved(tmp_path, "a", uc), saved(tmp_path, "b", uc)
+    overwrite(a / "episodes.jsonl", load(a) + load(b))
+    with pytest.raises(ValueError, match="harness 'b' is missing from the manifest"):
+        load_runs(uc, a)
 
 
 def test_a_harness_that_is_missing_from_a_saved_run_is_noticed(tmp_path):

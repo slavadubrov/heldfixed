@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import warnings
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -19,6 +20,7 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from heldfixed.core import Episode, Grade, Task, state
 from heldfixed.metrics import by_harness
@@ -365,9 +367,7 @@ def load_runs(usecase: UseCase, *paths: Path | str) -> dict[str, list[Grade]]:
         if not manifest.get("finished"):
             raise ValueError(f"{path}: the run did not finish; continue it with resume=True")
         grades = by_harness(usecase.grade(load(path)))
-        for name in manifest["harnesses"]:
-            if name not in grades:
-                raise ValueError(f"{path} has no episodes of harness {name!r}")
+        _check_harnesses(path, manifest["harnesses"], grades)
         for name, gs in grades.items():
             if name in out:  # pooling two versions would hide both
                 raise ValueError(
@@ -377,6 +377,17 @@ def load_runs(usecase: UseCase, *paths: Path | str) -> dict[str, list[Grade]]:
             _check_complete(name, gs, usecase.split(split), manifest)
             out[name] = gs
     return out
+
+
+def _check_harnesses(
+    path: Path, expected: Sequence[str], grades: Mapping[str, list[Grade]]
+) -> None:
+    for name in expected:
+        if name not in grades:
+            raise ValueError(f"{path} has no episodes of harness {name!r}")
+    for name in grades:
+        if name not in expected:
+            raise ValueError(f"{path}: harness {name!r} is missing from the manifest")
 
 
 def _check_complete(
@@ -414,13 +425,17 @@ def _parse(text: str, path: Path) -> list[Episode]:
 
 def _replace(path: Path, lines: Iterable[str]) -> None:
     """Replace a file only after all of it is written."""
-    new = path.with_name(path.name + ".tmp")
+    new = path.with_name(f".{uuid4().hex}.tmp")
+    stream = new.open("x", encoding="utf-8")
     try:
-        with open(new, "w", encoding="utf-8") as f:
-            f.writelines(lines)
+        with stream:
+            stream.writelines(lines)
+            stream.flush()
+            os.fsync(stream.fileno())
         new.replace(path)
-    finally:
+    except BaseException:
         new.unlink(missing_ok=True)
+        raise
 
 
 def _now() -> str:

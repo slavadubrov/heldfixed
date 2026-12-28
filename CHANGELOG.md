@@ -5,6 +5,13 @@
 The first release as `heldfixed`. The library was called `harness-evals` until version 0.9.1. That
 name on PyPI belongs to another project.
 
+### Saved runs
+
+- Compare imported results only when the scorers and passing thresholds match.
+  Reimport older Harbor and Inspect logs before comparing them with new imports.
+- Reject invalid episode fields and harness names absent from the manifest.
+- Use unique temporary files so saving a run leaves existing `.tmp` files alone.
+
 ### New
 
 - `lint` finds mistakes in tasks and in runs.
