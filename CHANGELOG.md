@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 (unreleased)
+## 0.10.0 (2026-12-28)
 
 The first release as `heldfixed`. The library was called `harness-evals` until version 0.9.1. That
 name on PyPI belongs to another project.
