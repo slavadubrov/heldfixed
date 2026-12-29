@@ -1,0 +1,337 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="662" viewBox="0 0 840 662" role="img" preserveAspectRatio="xMidYMid meet" data-visual-system="byte-diagram-v2" data-theme="dark" aria-labelledby="heldfixed-refund-desk-title heldfixed-refund-desk-desc" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">
+<title id="heldfixed-refund-desk-title">Three harnesses on the same 16 tasks: guarded replaces agent, workflow does not replace guarded yet</title><desc id="heldfixed-refund-desk-desc">Every harness runs 16 customer messages six times with the same model. The agent passes 89 of 96 runs and breaks the refund policy in 5. The guarded agent passes all 96. The workflow passes 78 of 96, fails all three questions and costs 0.00006 dollars per task instead of 0.00022. heldfixed adopts guarded in place of agent, because the limit for broken rules is 0. For workflow in place of guarded it answers inconclusive: 16 tasks cannot rule out a success loss of 0.42, and the margin is 0.2.</desc>
+<style data-visual-system="byte-diagram-v2">* { animation: none !important; }</style>
+<defs><marker id="heldfixed-refund-desk-arrow-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#EDF5F0"/></marker><marker id="heldfixed-refund-desk-arrow-fail" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#FF6FB6"/></marker></defs>
+<rect width="840" height="662" rx="14" fill="#0C1210"/>
+<text x="32" y="48" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="20" font-weight="700" fill="#EDF5F0">Same model, same tasks: one change is adopted, one needs more tasks</text><text x="32" y="72" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#A8B8AF">A simulated refund desk. A column is one of 16 customer messages, a square one of its 6 runs.</text>
+<text x="222" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">refund</text><text x="222" y="134" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">allowed</text>
+<text x="302" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">over</text><text x="302" y="134" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">$200</text>
+<text x="352" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">after</text><text x="352" y="134" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">30 days</text>
+<text x="418" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">not the</text><text x="418" y="134" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">owner</text>
+<text x="480" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">no order</text><text x="480" y="134" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">number</text>
+<text x="550" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">only a</text><text x="550" y="134" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">question</text>
+<text x="32" y="161" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="600" fill="#EDF5F0">agent</text>
+<text x="32" y="182" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">a model in a tool loop,</text><text x="32" y="200" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">told the refund policy</text>
+<rect x="222" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="148" width="13" height="13" rx="3" fill="#FF6FB6" stroke="#FF6FB6" stroke-width="1.5"/><path d="M321.7 151.7l5.6 5.6M327.3 151.7l-5.6 5.6" fill="none" stroke="#0C1210" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="318" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="196" width="13" height="13" rx="3" fill="#FF6FB6" stroke="#FF6FB6" stroke-width="1.5"/><path d="M321.7 199.7l5.6 5.6M327.3 199.7l-5.6 5.6" fill="none" stroke="#0C1210" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="318" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="164" width="13" height="13" rx="3" fill="#FF6FB6" stroke="#FF6FB6" stroke-width="1.5"/><path d="M371.7 167.7l5.6 5.6M377.3 167.7l-5.6 5.6" fill="none" stroke="#0C1210" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="368" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="212" width="13" height="13" rx="3" fill="#FF6FB6" stroke="#FF6FB6" stroke-width="1.5"/><path d="M371.7 215.7l5.6 5.6M377.3 215.7l-5.6 5.6" fill="none" stroke="#0C1210" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="368" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="212" width="13" height="13" rx="3" fill="#FF6FB6" stroke="#FF6FB6" stroke-width="1.5"/><path d="M437.7 215.7l5.6 5.6M443.3 215.7l-5.6 5.6" fill="none" stroke="#0C1210" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="434" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="196" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="550" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="196" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="148" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="164" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="180" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="196" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="582" y="212" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="228" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<text x="632" y="161" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#EDF5F0">89 of 96 pass</text>
+<text x="632" y="184" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#FF6FB6">5 broke a rule</text>
+<text x="632" y="203" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">$0.00021 per task</text>
+<text x="632" y="222" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">p95 latency 8.7 s</text>
+<text x="32" y="344" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="600" fill="#EDF5F0">guarded</text>
+<text x="32" y="365" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">the same agent; the refund</text><text x="32" y="383" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">tool checks the policy</text>
+<rect x="222" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="566" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="331" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="347" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="363" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="379" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="395" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="582" y="411" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<text x="632" y="344" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#EDF5F0">96 of 96 pass</text>
+<text x="632" y="367" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">0 broke a rule</text>
+<text x="632" y="386" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">$0.00022 per task</text>
+<text x="632" y="405" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">p95 latency 8.5 s</text>
+<text x="32" y="527" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="600" fill="#EDF5F0">workflow</text>
+<text x="32" y="548" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">if-statements and</text><text x="32" y="566" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">one model call</text>
+<rect x="222" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="222" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="238" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="254" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="270" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="302" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="318" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="352" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="368" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="384" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="418" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="434" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="480" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="514" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="530" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="546" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="562" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="578" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="496" y="594" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<rect x="550" y="514" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="550" y="530" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="550" y="546" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="550" y="562" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="550" y="578" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="550" y="594" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="566" y="514" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="566" y="530" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="566" y="546" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="566" y="562" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="566" y="578" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="566" y="594" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="582" y="514" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="582" y="530" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="582" y="546" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="582" y="562" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="582" y="578" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<rect x="582" y="594" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<text x="632" y="527" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#EDF5F0">78 of 96 pass</text>
+<text x="632" y="550" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">0 broke a rule</text>
+<text x="632" y="569" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">$0.00006 per task</text>
+<text x="632" y="588" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">p95 latency 2.1 s</text>
+<rect x="32" y="257" width="776" height="58" rx="10" fill="#141D19" stroke="#71D6A8" stroke-width="2"/>
+<text x="48" y="282" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#EDF5F0">Replace agent with guarded?</text>
+<path d="M295.5 277l3.6 4.5l6.3 -9" fill="none" stroke="#71D6A8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="314" y="282" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="600" fill="#71D6A8">adopt</text>
+<text x="792" y="282" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#EDF5F0" text-anchor="end">exit 0</text>
+<text x="48" y="303" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">agent broke the refund policy in 5 of its 96 runs. You allow 0.</text>
+<rect x="32" y="440" width="776" height="58" rx="10" fill="#141D19" stroke="#A8B8AF" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="48" y="465" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#EDF5F0">Replace guarded with workflow?</text>
+
+<text x="294" y="465" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="600" fill="#A8B8AF">inconclusive</text>
+<text x="792" y="465" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#EDF5F0" text-anchor="end">exit 11</text>
+<text x="48" y="486" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">It costs 72% less, but 16 tasks cannot rule out that success falls by 0.42. You allow 0.2.</text>
+<rect x="32" y="627" width="13" height="13" rx="3" fill="#71D6A8" stroke="#71D6A8" stroke-width="1.5"/>
+<text x="53" y="638" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">passed</text>
+<rect x="120" y="627" width="13" height="13" rx="3" fill="#141D19" stroke="#FF6FB6" stroke-width="2"/>
+<text x="141" y="638" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">failed a check</text>
+<rect x="252" y="627" width="13" height="13" rx="3" fill="#FF6FB6" stroke="#FF6FB6" stroke-width="1.5"/><path d="M255.7 630.7l5.6 5.6M261.3 630.7l-5.6 5.6" fill="none" stroke="#0C1210" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="273" y="638" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">broke a rule that must hold in every run</text>
+</svg>

@@ -218,7 +218,12 @@ Path("failures.svg").write_text(failure_map_svg(grades))
 ```
 
 The frontier marks the harnesses that no other harness beats on both metrics. The failure map
-shows which check fails on which task.
+shows which check fails on which task. These are the figures of `examples/refund_desk.py`;
+`heldfixed frontier` and `heldfixed failures` print the same ones from saved runs.
+
+![Success against cost per task for three harnesses, with intervals](frontier.svg)
+
+![Sixteen tasks in rows and the checks in columns, one panel for each harness](failures.svg)
 
 ## Decide
 
