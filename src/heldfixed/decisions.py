@@ -49,7 +49,7 @@ from heldfixed.stats import (
 from heldfixed.usecase import UseCase
 
 Delta = tuple[float, Interval]  # candidate minus base, and its interval
-Verdict = tuple[str, list[str]]  # adopt, reject or inconclusive, and the reasons
+Outcome = tuple[str, list[str]]  # adopt, reject or inconclusive, and the reasons
 OPS = {">=": operator.ge, "<=": operator.le}
 # Compared in every comparison, beside success and the use case's metrics and guardrails.
 COMPARED = ("cost_per_task", "latency_p50", "latency_p95", "calls_per_task", "tokens_per_task")
@@ -287,12 +287,15 @@ class _Pairs:
         return (c - b, ci) if ci else None
 
 
-def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objective: str) -> Verdict:
-    """The rules both questions share, in order. Without clear evidence, keep the base."""
+def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objective: str) -> Outcome:
+    """The rules both questions share, in order. Without clear evidence, keep the base. The
+    numbers are those of the table in docs/decisions.md."""
     sb, sc = c.summaries.values()
     missed, base_missed = _missed(sc, usecase.gates), _missed(sb, usecase.gates)
+    # Rule 1: the candidate misses a gate.
     if new := [why for m, why in missed.items() if not (step and m in base_missed)]:
         return "reject", new
+    # Rule 2: a larger share of its runs has a violation.
     ran_b, ran_c = (s["episodes"] - s["dropped"] for s in (sb, sc))
     if sc["violations"] * ran_b > sb["violations"] * ran_c:
         return "reject", [
@@ -302,6 +305,7 @@ def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objectiv
     # An unknown metric does not show that the base is below the bar.
     below = {m: why for m, why in base_missed.items() if measured(sb, m) is not None and not step}
     note = [f"the base misses the bar: {'; '.join(below.values())}"] if below else []
+    # Rule 3: there are too few independent tasks.
     if (n := len(set(pairs.unit.values()))) < MIN_UNITS:
         what = _count(n, "task") if n == c.tasks else _count(n, "cluster") + " of tasks"
         return "inconclusive", [
@@ -309,6 +313,7 @@ def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objectiv
             f" least {MIN_UNITS} in all",
             *note,
         ]
+    # Rule 4: success or a guardrail is worse than its limit, with the whole interval.
     worse, unsure = _guardrails(usecase, c.deltas, objective)
     lo, hi = c.ci
     runs_decide = step and objective == "success"  # the success interval is only reported
@@ -316,6 +321,7 @@ def _decide(usecase: UseCase, c: Comparison, pairs: _Pairs, step: bool, objectiv
         worse.insert(0, f"success is lower: {lo:+.3f} to {hi:+.3f}")
     if worse:
         return "reject", worse + note
+    # Rule 5: the base misses a gate, and the candidate is better on it.
     if any(_improves(pairs, c, m, usecase.gates[m][0]) for m in below):
         held = _holds(lo, ">=", -usecase.margin)
         loss = [] if held else [f"success may be lower: {lo:+.3f} to {hi:+.3f}"]
@@ -385,12 +391,14 @@ def _more_successful(c: Comparison, pairs: _Pairs) -> tuple[bool, str]:
     )
 
 
-def _release(c: Comparison, pairs: _Pairs, objective: str, margin: float) -> Verdict:
+def _release(c: Comparison, pairs: _Pairs, objective: str, margin: float) -> Outcome:
     """Adopt a candidate that is more successful, or cheaper and no worse. Another objective
     takes the place of the cost."""
+    # Rule 6: it is more successful.
     higher, why = _more_successful(c, pairs)
     if higher:
         return "adopt", [why]
+    # Rule 7: it is cheaper, and a success loss above the margin is ruled out. Else rule 8.
     name = "cost_per_task" if objective == "success" else objective
     delta = c.deltas[name]
     if delta is None or delta[1][1] >= 0:
@@ -418,7 +426,7 @@ def _release(c: Comparison, pairs: _Pairs, objective: str, margin: float) -> Ver
     ]
 
 
-def _success_step(c: Comparison, pairs: _Pairs) -> Verdict:
+def _success_step(c: Comparison, pairs: _Pairs) -> Outcome:
     """Adopt a step that raises success by more than repeated runs differ and breaks no
     task. The question is about these tasks, so the runs decide, not the interval."""
     runs = pairs.runs(lambda g: g.passed)
@@ -449,7 +457,7 @@ def _success_step(c: Comparison, pairs: _Pairs) -> Verdict:
     return "adopt", [f"{gain}: {counts}"]
 
 
-def _objective_step(c: Comparison, name: str, margin: float) -> Verdict:
+def _objective_step(c: Comparison, name: str, margin: float) -> Outcome:
     """Adopt a step that lowers ``name`` while success holds on these tasks."""
     lo, hi = c.ci
     held = f"success holds: {lo:+.3f} to {hi:+.3f}, no lower than -{margin:g}"
