@@ -54,4 +54,15 @@ def test_the_commands_exist(name):
 def test_the_readme_has_no_relative_links():
     """PyPI shows the README without the files beside it."""
     text = (Path(__file__).parents[1] / "README.md").read_text()
-    assert re.findall(r"\]\((?!https?://|#)[^)]*\)", text) == []
+    links = re.findall(r"\]\(([^)]*)\)", text)
+    images = re.findall(r'(?:src|srcset|href)="([^"]*)"', text)
+    assert links and images
+    assert [x for x in links + images if not x.startswith(("https://", "http://", "#"))] == []
+
+
+def test_the_readme_shows_images_that_exist():
+    """They load from the main branch, so a wrong name would show only after a merge."""
+    root = Path(__file__).parents[1]
+    main = "https://raw.githubusercontent.com/slavadubrov/heldfixed/main/"
+    images = re.findall(r'(?:src|srcset)="([^"]*)"', (root / "README.md").read_text())
+    assert [image for image in images if not (root / image.removeprefix(main)).is_file()] == []

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="604" viewBox="0 0 840 604" role="img" preserveAspectRatio="xMidYMid meet" data-visual-system="byte-diagram-v2" data-theme="dark" aria-labelledby="heldfixed-which-rule-title heldfixed-which-rule-desc" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">
+<title id="heldfixed-which-rule-title">Eight rules in a fixed order, and the rule that decides each of four comparisons</title><desc id="heldfixed-which-rule-desc">Agent in place of guarded stops at rule 1 and is rejected: 5 runs broke a rule and the limit is 0. Guarded in place of workflow stops at rule 4 and is rejected: it is 5.6 to 6.6 seconds slower and the limit is 2. Guarded in place of agent stops at rule 5 and is adopted: it breaks no rule and the agent broke 5. Workflow in place of guarded reaches rule 8 and is inconclusive: it is 72% cheaper, but 16 tasks allow a success loss of 0.42.</desc>
+<style data-visual-system="byte-diagram-v2">* { animation: none !important; }</style>
+<defs><marker id="heldfixed-which-rule-arrow-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#EDF5F0"/></marker><marker id="heldfixed-which-rule-arrow-fail" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#FF6FB6"/></marker></defs>
+<rect width="840" height="604" rx="14" fill="#0C1210"/>
+<text x="32" y="48" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="20" font-weight="700" fill="#EDF5F0">The first rule that applies decides</text><text x="32" y="72" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#A8B8AF">Four comparisons of the refund desk runs, checked from the top.</text>
+<circle cx="43" cy="187" r="11" fill="#EDF5F0"/><text x="43" y="191.5" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#0C1210" text-anchor="middle">1</text>
+<text x="64" y="183" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">The new one misses a gate,</text><text x="64" y="201" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">a limit that you set.</text>
+<text x="372" y="192" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#FF6FB6" text-anchor="end">reject</text>
+<path d="M32 210h340" fill="none" stroke="#2B3B33" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="43" cy="233" r="11" fill="#EDF5F0"/><text x="43" y="237.5" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#0C1210" text-anchor="middle">2</text>
+<text x="64" y="229" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">More of its runs break a rule</text><text x="64" y="247" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">that must always hold.</text>
+<text x="372" y="238" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#FF6FB6" text-anchor="end">reject</text>
+<path d="M32 256h340" fill="none" stroke="#2B3B33" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="43" cy="279" r="11" fill="#EDF5F0"/><text x="43" y="283.5" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#0C1210" text-anchor="middle">3</text>
+<text x="64" y="275" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">There are fewer than 6</text><text x="64" y="293" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">independent tasks.</text>
+<text x="372" y="284" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#A8B8AF" text-anchor="end">inconclusive</text>
+<path d="M32 302h340" fill="none" stroke="#2B3B33" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="43" cy="325" r="11" fill="#EDF5F0"/><text x="43" y="329.5" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#0C1210" text-anchor="middle">4</text>
+<text x="64" y="321" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">It is surely worse than you allow,</text><text x="64" y="339" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">in success or in a guardrail.</text>
+<text x="372" y="330" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#FF6FB6" text-anchor="end">reject</text>
+<path d="M32 348h340" fill="none" stroke="#2B3B33" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="43" cy="371" r="11" fill="#EDF5F0"/><text x="43" y="375.5" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#0C1210" text-anchor="middle">5</text>
+<text x="64" y="367" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">The old one misses a gate, and</text><text x="64" y="385" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">the new one is surely better there.</text>
+<text x="372" y="376" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#71D6A8" text-anchor="end">adopt</text>
+<path d="M32 394h340" fill="none" stroke="#2B3B33" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="43" cy="417" r="11" fill="#EDF5F0"/><text x="43" y="421.5" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#0C1210" text-anchor="middle">6</text>
+<text x="64" y="422" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">It is surely more successful.</text>
+<text x="372" y="422" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#71D6A8" text-anchor="end">adopt</text>
+<path d="M32 440h340" fill="none" stroke="#2B3B33" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="43" cy="463" r="11" fill="#EDF5F0"/><text x="43" y="467.5" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#0C1210" text-anchor="middle">7</text>
+<text x="64" y="459" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">It is cheaper, and a success loss</text><text x="64" y="477" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">above your margin is ruled out.</text>
+<text x="372" y="468" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#71D6A8" text-anchor="end">adopt</text>
+<path d="M32 486h340" fill="none" stroke="#2B3B33" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="43" cy="509" r="11" fill="#EDF5F0"/><text x="43" y="513.5" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#0C1210" text-anchor="middle">8</text>
+<text x="64" y="505" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">None of these: keep the old one</text><text x="64" y="523" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">and add tasks.</text>
+<text x="372" y="514" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#A8B8AF" text-anchor="end">inconclusive</text>
+<text x="440" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF" text-anchor="middle">old: guarded</text>
+<text x="440" y="136" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0" text-anchor="middle">new: agent</text>
+<path d="M440 148V171" fill="none" stroke="#A8B8AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="390" y="173" width="100" height="28" rx="8" fill="#2B1622" stroke="#FF6FB6" stroke-width="2"/>
+<text x="440" y="192" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="600" fill="#FF6FB6" text-anchor="middle">reject</text>
+<text x="440" y="219" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="middle">5 runs broke</text><text x="440" y="236" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="middle">a rule; you</text><text x="440" y="253" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="middle">allow 0</text>
+<text x="546" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF" text-anchor="middle">old: workflow</text>
+<text x="546" y="136" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0" text-anchor="middle">new: guarded</text>
+<path d="M546 148V309" fill="none" stroke="#A8B8AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="546" cy="187" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="546" cy="233" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="546" cy="279" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<rect x="496" y="311" width="100" height="28" rx="8" fill="#2B1622" stroke="#FF6FB6" stroke-width="2"/>
+<text x="546" y="330" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="600" fill="#FF6FB6" text-anchor="middle">reject</text>
+<text x="546" y="357" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="middle">p95 is 5.6 to</text><text x="546" y="374" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="middle">6.6 s slower;</text><text x="546" y="391" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="middle">you allow 2 s</text>
+<text x="652" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF" text-anchor="middle">old: agent</text>
+<text x="652" y="136" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0" text-anchor="middle">new: guarded</text>
+<path d="M652 148V355" fill="none" stroke="#A8B8AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="652" cy="187" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="652" cy="233" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="652" cy="279" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="652" cy="325" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<rect x="602" y="357" width="100" height="28" rx="8" fill="#13251C" stroke="#71D6A8" stroke-width="2"/>
+<text x="652" y="376" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="600" fill="#71D6A8" text-anchor="middle">adopt</text>
+<text x="652" y="403" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="middle">broken rules</text><text x="652" y="420" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="middle">fall from 5</text><text x="652" y="437" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="middle">to 0</text>
+<text x="758" y="118" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF" text-anchor="middle">old: guarded</text>
+<text x="758" y="136" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0" text-anchor="middle">new: workflow</text>
+<path d="M758 148V493" fill="none" stroke="#A8B8AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="758" cy="187" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="758" cy="233" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="758" cy="279" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="758" cy="325" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="758" cy="371" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="758" cy="417" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<circle cx="758" cy="463" r="5" fill="#0C1210" stroke="#A8B8AF" stroke-width="2"/>
+<rect x="708" y="495" width="100" height="28" rx="8" fill="#141D19" stroke="#A8B8AF" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="758" y="514" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="600" fill="#A8B8AF" text-anchor="middle">inconclusive</text>
+<text x="696" y="496" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="end">72% cheaper, but 16 tasks</text><text x="696" y="513" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="end">cannot rule out a success loss</text><text x="696" y="530" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0" text-anchor="end">of 0.42; you allow 0.2</text>
+<path d="M32 538h776" fill="none" stroke="#2B3B33" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="32" y="564" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">Surely: chance alone gives such a result in at most 1 of 20 comparisons.</text>
+<text x="32" y="583" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">Rules 6 and 7 need every guardrail to hold. If one may be broken, the answer is inconclusive.</text>
+</svg>
